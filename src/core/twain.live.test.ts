@@ -79,7 +79,7 @@ it("translates the sample the way the prompt asks", { timeout: 300_000 }, async 
     settings: () => SETTINGS,
     secret: async () => undefined,
     env: process.env,
-    readDocument: (uri) => (uri === DOC ? sample : undefined),
+    readDocument: async (uri) => (uri === DOC ? sample : undefined),
     log: {
       info: () => {},
       error: (message) => errors.push(message),

@@ -45,7 +45,7 @@ export interface TranslationDeps extends ConnectionDeps {
   refresh: () => void;
   settings: () => Settings;
   /** Document URI → its current text. */
-  readDocument: (uri: string) => string | undefined;
+  readDocument: (uri: string) => Promise<string | undefined>;
   log: Log;
 }
 
@@ -363,7 +363,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       const checked = await dispatchPreflight(current, render.settings);
       if (!checked) return;
       connection = checked;
-      const text = deps.readDocument(render.uri);
+      const text = await deps.readDocument(render.uri);
       if (text === undefined) throw new Error("The document's text can't be read");
       const input = text.slice(0, BRIEF_INPUT_CHARS);
       brief = await connection.complete(

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Translation no longer stops with "The document's text can't be read" when the previewed file isn't open in an editor, such as a preview restored after Reload Window.
+
 ## 0.2.1
 
 - **markdown-twain: Set Translation Color** sets the translation color without editing JSON. An empty value restores the default colors.
