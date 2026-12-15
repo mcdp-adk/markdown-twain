@@ -26,6 +26,7 @@ it.each([
   ["markdownTwain.model", ""],
   ["markdownTwain.reasoningEffort", "default"],
   ["markdownTwain.maxConcurrentRequests", DEFAULT_MAX_CONCURRENT_REQUESTS],
+  ["markdownTwain.persistentCache", false],
   ["markdownTwain.defaultDisplayMode", "originalOnly"],
 ])("makes %s an application setting that defaults to %j", (name, defaultValue) => {
   const setting = manifest.contributes.configuration.properties[name];
@@ -75,7 +76,7 @@ it("offers one mode-aware title button on the focused Markdown preview", () => {
   expect(Object.keys(manifest.contributes.menus)).toEqual(["commandPalette", "editor/title"]);
 });
 
-it("offers the Display mode picker, Translation Only and Set Translation Color in the Command Palette", () => {
+it("offers the Display mode picker, Translation Only, Set Translation Color and Clear Translation Cache in the Command Palette", () => {
   expect(manifest.contributes.commands).toEqual(
     expect.arrayContaining([
       { command: "markdownTwain.pickDisplayMode", title: "Pick Display Mode", category: "markdown-twain" },
@@ -87,6 +88,11 @@ it("offers the Display mode picker, Translation Only and Set Translation Color i
       {
         command: "markdownTwain.setTranslationColor",
         title: "Set Translation Color",
+        category: "markdown-twain",
+      },
+      {
+        command: "markdownTwain.clearCache",
+        title: "Clear Translation Cache",
         category: "markdown-twain",
       },
     ]),

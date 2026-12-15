@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `markdownTwain.persistentCache` keeps translations on disk across reloads. It is off by default. **markdown-twain: Clear Translation Cache** forgets every translation, in memory and on disk.
+
 ## 0.3.0
 
 - Set `markdownTwain.maxConcurrentRequests` to control how many translation requests a window sends at once. The default is still 4.

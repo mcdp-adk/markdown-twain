@@ -1,6 +1,8 @@
 // The adapter: the only code that imports `vscode`. It wires VS Code into the
 // core and holds no decisions of its own.
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { MarkdownIt } from "markdown-it";
 import * as vscode from "vscode";
 import type { ConnectionDeps } from "./core/connection.ts";
@@ -14,6 +16,7 @@ import {
 } from "./core/connection-setup.ts";
 import type { ReasoningEffort } from "./core/providers.ts";
 import { DEFAULT_MAX_CONCURRENT_REQUESTS, type Settings } from "./core/request.ts";
+import type { TranslationStore } from "./core/translation.ts";
 import {
   TRANSLATION_COLOR,
   translationColorProblem,
@@ -56,6 +59,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
         return undefined;
       }
     },
+    persistentCache: () => vscode.workspace.getConfiguration("markdownTwain").get("persistentCache") === true,
+    store: fileStore(path.join(context.globalStorageUri.fsPath, "cache.json"), log),
     log,
   });
 
@@ -207,6 +212,10 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
     vscode.commands.registerCommand("markdownTwain.clearApiKey", connection.clearApiKey),
     vscode.commands.registerCommand("markdownTwain.testConnection", connection.testConnection),
     vscode.commands.registerCommand("markdownTwain.setTranslationColor", setTranslationColor),
+    vscode.commands.registerCommand("markdownTwain.clearCache", () => {
+      twain.clearCache();
+      void vscode.window.showInformationMessage("markdown-twain: Translation cache cleared.");
+    }),
     vscode.commands.registerCommand("markdownTwain.openTargetLanguageSetting", () =>
       vscode.commands.executeCommand("workbench.action.openSettings", "markdownTwain.targetLanguage"),
     ),
@@ -244,6 +253,42 @@ async function setTranslationColor(): Promise<void> {
     withTranslationColor(customizations, color.trim()),
     vscode.ConfigurationTarget.Global,
   );
+}
+
+/** The cache on disk, replaced whole on each save so a crash mid-write leaves the last good copy. */
+function fileStore(file: string, log: vscode.LogOutputChannel): TranslationStore {
+  return {
+    load() {
+      try {
+        const data = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (data?.version !== 1) return undefined;
+        log.info(`Loaded the translation cache from ${file}`);
+        return { briefs: data.briefs, cache: data.cache };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          log.error(`Couldn't read the translation cache: ${(error as Error).message}`);
+        }
+        return undefined;
+      }
+    },
+    save(stored) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const temporary = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(temporary, JSON.stringify({ version: 1, ...stored }));
+        fs.renameSync(temporary, file);
+      } catch (error) {
+        log.error(`Couldn't save the translation cache: ${(error as Error).message}`);
+      }
+    },
+    clear() {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch (error) {
+        log.error(`Couldn't delete the translation cache: ${(error as Error).message}`);
+      }
+    },
+  };
 }
 
 function readSettings(): Settings {

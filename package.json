@@ -111,6 +111,11 @@
         "command": "markdownTwain.setTranslationColor",
         "title": "Set Translation Color",
         "category": "markdown-twain"
+      },
+      {
+        "command": "markdownTwain.clearCache",
+        "title": "Clear Translation Cache",
+        "category": "markdown-twain"
       }
     ],
     "menus": {
@@ -579,6 +584,12 @@
           "default": 4,
           "minimum": 1,
           "markdownDescription": "How many translation requests a window sends at once. Raise it if your provider allows more; lower it if the provider answers HTTP 429."
+        },
+        "markdownTwain.persistentCache": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "Keep translations on disk across reloads, so a reloaded document shows its translations without new requests. The file holds the source text of up to 50,000 translated Blocks; turning this off deletes it. [Clear Translation Cache](command:markdownTwain.clearCache)"
         },
         "markdownTwain.defaultDisplayMode": {
           "type": "string",
