@@ -154,7 +154,7 @@ export function scenario(options: ScenarioOptions = {}) {
       return secrets[name];
     },
     env,
-    readDocument: (uri) => documents.get(uri),
+    readDocument: async (uri) => documents.get(uri),
     log: {
       info: (message) => logLines.push(message),
       error: (message) => logLines.push(message),

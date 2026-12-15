@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A provider that answers 429 or 503 now gets five retries over about 30 seconds before translation stops. Other transient errors still get two.
+- Translation no longer stops with "The document's text can't be read" when the previewed file isn't open in an editor, such as a preview restored after Reload Window.
 
 ## 0.2.1
 

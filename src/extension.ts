@@ -46,8 +46,16 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
     ...deps,
     refresh: () => void vscode.commands.executeCommand("markdown.preview.refresh"),
     settings: readSettings,
-    readDocument: (uri) =>
-      vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri)?.getText(),
+    readDocument: async (uri) => {
+      const open = vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri);
+      if (open) return open.getText();
+      // The built-in preview renders a file no editor has loaded from disk, so read it the same way.
+      try {
+        return new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.parse(uri)));
+      } catch {
+        return undefined;
+      }
+    },
     log,
   });
 
