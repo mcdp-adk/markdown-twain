@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A provider that answers 429 or 503 now gets five retries over about 30 seconds before translation stops. Other transient errors still get two.
+
 ## 0.2.1
 
 - **markdown-twain: Set Translation Color** sets the translation color without editing JSON. An empty value restores the default colors.

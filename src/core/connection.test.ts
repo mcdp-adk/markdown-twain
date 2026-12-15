@@ -239,6 +239,27 @@ describe("completions", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("retry a 503 five times, 1, 2, 4, 8 and 15 seconds apart, then fail", async () => {
+    const { connection, sent } = connect(() =>
+      Response.json(
+        { error: { message: "This model is currently experiencing high demand." } },
+        { status: 503 },
+      ),
+    );
+    const result = failure(complete(connection));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(1);
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 15_000]) {
+      const before = sent.length;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(sent).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(before + 1);
+    }
+    expect(await result).toEqual({ message: "This model is currently experiencing high demand." });
+    expect(sent).toHaveLength(6);
+  });
+
   it("time out a hung request after 120 seconds and retry it twice", async () => {
     const { connection, sent } = connect(hang);
     const result = failure(complete(connection));

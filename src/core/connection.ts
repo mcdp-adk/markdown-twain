@@ -76,6 +76,7 @@ export interface Connection {
 
 const ATTEMPT_TIMEOUT_MS = 120_000;
 const RETRY_DELAYS_MS = [1_000, 4_000] as const;
+const OVERLOAD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
 const MAX_RETRY_AFTER_MS = 30_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const PROXY_HINT = "Check VS Code's `http.proxy` setting.";
@@ -92,6 +93,11 @@ class AttemptError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The waits before each retry. An overloaded provider (429, 503) can stay busy for a while, so it gets more. */
+function retryDelays(status: number | undefined): readonly number[] {
+  return status === 429 || status === 503 ? OVERLOAD_RETRY_DELAYS_MS : RETRY_DELAYS_MS;
 }
 
 /**
@@ -240,8 +246,9 @@ export function openConnection(
           if (!(error instanceof AttemptError)) throw error;
           const retryable = error.status === undefined || RETRYABLE_STATUSES.has(error.status);
           const tooLong = error.retryAfterMs !== undefined && error.retryAfterMs > MAX_RETRY_AFTER_MS;
-          if (!retryable || tooLong || retry >= RETRY_DELAYS_MS.length) throw classified(error, hadEffort);
-          await wait(deps.clock, error.retryAfterMs ?? RETRY_DELAYS_MS[retry], signal);
+          const delays = retryDelays(error.status);
+          if (!retryable || tooLong || retry >= delays.length) throw classified(error, hadEffort);
+          await wait(deps.clock, error.retryAfterMs ?? delays[retry], signal);
           continue;
         }
         let content: unknown;
