@@ -69,6 +69,8 @@ The key step can save a key in VS Code's SecretStorage or use an environment var
 
 Choose a model from the provider's `/models` list or enter its ID manually. Manual entry remains available if a Custom server has no model-list endpoint. The `default` Reasoning effort sends no effort field. On a fresh install, setup does not ask for an effort; run **markdown-twain: Set Reasoning Effort** after setup to choose another value. **Select Model**, **Set API Key**, **Clear API Key**, and **Test Connection** are also available from the Command Palette. Connection settings live in User Settings, not workspace settings.
 
+`markdownTwain.maxConcurrentRequests` sets how many translation requests a window sends at once. The default is 4. If your provider allows more, a long document finishes several times faster at 16. Changing it restarts translation.
+
 ## Troubleshooting
 
 Run **markdown-twain: Test Connection** first. It reports the provider, model, and connection timing on success; on failure, read the error notification and use a suggested fix command if one is offered. Setup tests the connection automatically. For a failed translation run, **markdown-twain: Show Log** records the provider's message. If setup succeeds but no translation appears, confirm that the preview is in Bilingual or Translation Only and that the Target language is the one you intended.
@@ -78,6 +80,7 @@ Run **markdown-twain: Test Connection** first. It reports the provider, model, a
 | No key for a Provider preset | Run **Set API Key**, or make its environment variable available when VS Code starts. A saved key takes precedence over the variable. |
 | Unknown model or HTTP 404 | Run **Select Model**. For a Custom provider, also check the base URL; some servers need `/v1` in it. |
 | HTTP 400 with a non-default Reasoning effort | Run **Set Reasoning Effort** and try `default`. |
+| HTTP 429 | Lower `markdownTwain.maxConcurrentRequests`, or wait for the provider's rate limit to reset. |
 | Custom provider lists no models | Enter a model ID manually; model listing is not required for manual entry. |
 | Custom provider fails Test Connection | The test requires streaming Chat Completions. Translation requests are non-streaming, so a server without streaming may fail the test even if it can translate. |
 | Network error or HTTP 407 | Check VS Code's `http.proxy` setting and the proxy limitations below. |

@@ -24,6 +24,7 @@ it.each([
   ["markdownTwain.customApiKeyEnv", ""],
   ["markdownTwain.model", ""],
   ["markdownTwain.reasoningEffort", "default"],
+  ["markdownTwain.maxConcurrentRequests", 4],
   ["markdownTwain.defaultDisplayMode", "originalOnly"],
 ])("makes %s an application setting that defaults to %j", (name, defaultValue) => {
   const setting = manifest.contributes.configuration.properties[name];

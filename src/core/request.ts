@@ -11,6 +11,8 @@ export interface Settings {
   customApiKeyEnv: string;
   model: string;
   reasoningEffort: ReasoningEffort;
+  /** Translation requests a window sends at once. */
+  maxConcurrentRequests: number;
   displayLanguage: string;
 }
 

@@ -255,6 +255,7 @@ function readSettings(): Settings {
     customApiKeyEnv: config.get<string>("customApiKeyEnv", ""),
     model: config.get<string>("model", ""),
     reasoningEffort: config.get<ReasoningEffort>("reasoningEffort", "default"),
+    maxConcurrentRequests: config.get<number>("maxConcurrentRequests", 4),
     displayLanguage: vscode.env.language,
   };
 }

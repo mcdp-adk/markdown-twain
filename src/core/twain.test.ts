@@ -837,6 +837,54 @@ describe("scenario 12: two documents", () => {
   });
 });
 
+describe("markdownTwain.maxConcurrentRequests", () => {
+  const docA = Array.from({ length: 40 }, (_, i) => `Document A, paragraph ${i + 1}.`).join("\n\n");
+  const docB = Array.from({ length: 40 }, (_, i) => `Document B, paragraph ${i + 1}.`).join("\n\n");
+
+  it("sets how many requests are in flight at once", async () => {
+    const s = scenario({ settings: { maxConcurrentRequests: 16 } });
+    await s.setDisplayMode("bilingual");
+    s.render("file:///a.md", docA);
+    s.render("untitled:Untitled-1", docB);
+    await s.settle();
+
+    expect(s.sent).toHaveLength(20);
+    expect(s.maxInFlight).toBe(16);
+    expect(s.render("file:///a.md", docA)).toContain("译 Document A, paragraph 40.");
+    expect(s.render("untitled:Untitled-1", docB)).toContain("译 Document B, paragraph 40.");
+  });
+
+  it.each([0, -2, 2.5, "16", null])("means 4 when set to %j", async (value) => {
+    const s = scenario({ settings: { maxConcurrentRequests: value as number } });
+    await s.setDisplayMode("bilingual");
+    s.render("file:///a.md", docA);
+    s.render("untitled:Untitled-1", docB);
+    await s.settle();
+
+    expect(s.sent).toHaveLength(20);
+    expect(s.maxInFlight).toBe(4);
+  });
+
+  it("applies a new value at once and keeps the Blocks that landed", async () => {
+    const s = scenario();
+    await s.setDisplayMode("bilingual");
+    s.render("file:///a.md", docA);
+    await s.settle();
+    expect(s.maxInFlight).toBe(4);
+
+    s.settings.maxConcurrentRequests = 16;
+    s.twain.settingsChanged();
+    s.render("file:///a.md", docA);
+    s.render("untitled:Untitled-1", docB);
+    await s.settle();
+
+    expect(s.requests.filter((request) => request.kind === "brief")).toHaveLength(2);
+    expect(s.sent).toHaveLength(20);
+    // Document B's 10 batches go out together.
+    expect(s.maxInFlight).toBe(10);
+  });
+});
+
 describe("status", () => {
   const doc = Array.from({ length: 6 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
 

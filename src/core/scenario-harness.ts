@@ -81,6 +81,7 @@ export function scenario(options: ScenarioOptions = {}) {
     customApiKeyEnv: "",
     model: "test/model",
     reasoningEffort: "default",
+    maxConcurrentRequests: 4,
     displayLanguage: "en",
     ...options.settings,
   };

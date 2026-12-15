@@ -573,6 +573,13 @@
             "max"
           ]
         },
+        "markdownTwain.maxConcurrentRequests": {
+          "type": "integer",
+          "scope": "application",
+          "default": 4,
+          "minimum": 1,
+          "markdownDescription": "How many translation requests a window sends at once. Raise it if your provider allows more; lower it if the provider answers HTTP 429."
+        },
         "markdownTwain.defaultDisplayMode": {
           "type": "string",
           "scope": "application",

@@ -17,6 +17,7 @@ const SETTINGS: Settings = {
   customApiKeyEnv: "",
   model: "openai/gpt-6-luna",
   reasoningEffort: "low",
+  maxConcurrentRequests: 4,
   displayLanguage: "en",
 };
 const SAMPLE = "sample/sample.md";

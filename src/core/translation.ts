@@ -26,8 +26,8 @@ class EmptyBriefError extends Error {}
 
 /** How long after the last render the latest misses are sent. */
 export const QUIET_MS = 1000;
-/** Requests in flight at once, per window. */
-const MAX_IN_FLIGHT = 4;
+/** Requests in flight at once, per window, when `maxConcurrentRequests` isn't a positive integer. */
+const DEFAULT_MAX_IN_FLIGHT = 4;
 /** Blocks per request, at most. */
 const MAX_BATCH_BLOCKS = 4;
 /** Characters of Block text per request, at most, unless a single Block is longer. */
@@ -122,6 +122,7 @@ interface Run {
   /** Requests waiting for a free slot, in FIFO order. */
   queue: (() => Promise<void>)[];
   inFlight: number;
+  maxInFlight: number;
   /** Per brief key in flight, the misses of the document's latest render, enqueued once its brief lands. */
   awaitingBrief: Map<string, BlockInputs>;
   /** Blocks the pending set has held. */
@@ -295,6 +296,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       pending: new Set(),
       queue: [],
       inFlight: 0,
+      maxInFlight: maxInFlightOf(deps.settings()),
       awaitingBrief: new Map(),
       blocksTotal: 0,
       blocksLanded: 0,
@@ -326,7 +328,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
 
   function pump(current: Run): void {
     if (current !== run || halted || current.controller.signal.aborted) return;
-    while (current.inFlight < MAX_IN_FLIGHT) {
+    while (current.inFlight < current.maxInFlight) {
       const request = current.queue.shift();
       if (!request) return;
       current.inFlight++;
@@ -561,6 +563,12 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
 function failureOf(error: unknown): Failure {
   if (error instanceof ConnectionFailure && error.fix) return { message: error.message, fix: error.fix };
   return { message: error instanceof Error ? error.message : String(error) };
+}
+
+/** A hand-edited `settings.json` can hold anything, so only a positive integer is taken. */
+function maxInFlightOf(settings: Settings): number {
+  const value = settings.maxConcurrentRequests;
+  return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MAX_IN_FLIGHT;
 }
 
 /** A Block's raw inline Markdown under a translation context that covers its whole request. */
