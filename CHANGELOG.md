@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- `markdownTwain.maxConcurrentRequests` sets how many translation requests a window sends at once. It defaults to 4, as before.
-- A provider that answers 429 or 503 now gets five retries over about 30 seconds before translation stops. Other transient errors still get two.
-- Translation no longer stops with "The document's text can't be read" when the previewed file isn't open in an editor, such as a preview restored after Reload Window.
+- Set `markdownTwain.maxConcurrentRequests` to control how many translation requests a window sends at once. The default is still 4.
+- Translation now retries HTTP 429 and 503 responses up to five times. The default waits add up to 30 seconds unless the provider specifies a different delay with `Retry-After`.
+- Previews restored after **Reload Window** can now translate files that aren't open in an editor.
+
+Thanks to [@he-sirui](https://github.com/he-sirui) for contributing all three improvements in this release!
 
 ## 0.2.1
 
