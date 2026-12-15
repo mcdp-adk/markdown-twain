@@ -10,6 +10,7 @@ import {
 import { NO_TRANSLATION_SENTINEL } from "./prompt.ts";
 import {
   batchInput,
+  DEFAULT_MAX_CONCURRENT_REQUESTS,
   requestInput,
   type Settings,
   splitBatchResponse,
@@ -26,8 +27,6 @@ class EmptyBriefError extends Error {}
 
 /** How long after the last render the latest misses are sent. */
 export const QUIET_MS = 1000;
-/** Requests in flight at once, per window, when `maxConcurrentRequests` isn't a positive integer. */
-const DEFAULT_MAX_IN_FLIGHT = 4;
 /** Blocks per request, at most. */
 const MAX_BATCH_BLOCKS = 4;
 /** Characters of Block text per request, at most, unless a single Block is longer. */
@@ -568,7 +567,7 @@ function failureOf(error: unknown): Failure {
 /** A hand-edited `settings.json` can hold anything, so only a positive integer is taken. */
 function maxInFlightOf(settings: Settings): number {
   const value = settings.maxConcurrentRequests;
-  return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MAX_IN_FLIGHT;
+  return Number.isInteger(value) && value >= 1 ? value : DEFAULT_MAX_CONCURRENT_REQUESTS;
 }
 
 /** A Block's raw inline Markdown under a translation context that covers its whole request. */

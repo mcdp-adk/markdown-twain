@@ -69,7 +69,7 @@ The key step can save a key in VS Code's SecretStorage or use an environment var
 
 Choose a model from the provider's `/models` list or enter its ID manually. Manual entry remains available if a Custom server has no model-list endpoint. The `default` Reasoning effort sends no effort field. On a fresh install, setup does not ask for an effort; run **markdown-twain: Set Reasoning Effort** after setup to choose another value. **Select Model**, **Set API Key**, **Clear API Key**, and **Test Connection** are also available from the Command Palette. Connection settings live in User Settings, not workspace settings.
 
-`markdownTwain.maxConcurrentRequests` sets how many translation requests a window sends at once. The default is 4. If your provider allows more, a long document finishes several times faster at 16. Changing it restarts translation.
+`markdownTwain.maxConcurrentRequests` sets how many translation requests a window sends at once. The default is 4. Raising the limit may speed up translation of long documents if your provider can handle more requests at once. Changing it restarts translation.
 
 ## Troubleshooting
 

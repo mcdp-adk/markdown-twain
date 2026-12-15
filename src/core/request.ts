@@ -3,6 +3,8 @@ import { BATCH_SEPARATOR, translateSystemPrompt, translateUserPrefix } from "./p
 import type { ReasoningEffort } from "./providers.ts";
 import { resolveTargetLanguage } from "./target-language.ts";
 
+export const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
+
 /** A snapshot of the extension's settings plus `vscode.env.language`. */
 export interface Settings {
   targetLanguage: string;

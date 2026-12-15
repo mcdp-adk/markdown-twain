@@ -13,7 +13,7 @@ import {
   type StepResult,
 } from "./core/connection-setup.ts";
 import type { ReasoningEffort } from "./core/providers.ts";
-import type { Settings } from "./core/request.ts";
+import { DEFAULT_MAX_CONCURRENT_REQUESTS, type Settings } from "./core/request.ts";
 import {
   TRANSLATION_COLOR,
   translationColorProblem,
@@ -255,7 +255,7 @@ function readSettings(): Settings {
     customApiKeyEnv: config.get<string>("customApiKeyEnv", ""),
     model: config.get<string>("model", ""),
     reasoningEffort: config.get<ReasoningEffort>("reasoningEffort", "default"),
-    maxConcurrentRequests: config.get<number>("maxConcurrentRequests", 4),
+    maxConcurrentRequests: config.get<number>("maxConcurrentRequests", DEFAULT_MAX_CONCURRENT_REQUESTS),
     displayLanguage: vscode.env.language,
   };
 }

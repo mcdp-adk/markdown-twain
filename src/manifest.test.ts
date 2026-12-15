@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { CUSTOM_PROVIDER_ID, PROVIDER_PRESETS, REASONING_EFFORTS } from "./core/providers.ts";
+import { DEFAULT_MAX_CONCURRENT_REQUESTS } from "./core/request.ts";
 import { targetLanguageEnum } from "./core/target-language.ts";
 import { TRANSLATION_COLOR } from "./core/translation-color.ts";
 
@@ -24,7 +25,7 @@ it.each([
   ["markdownTwain.customApiKeyEnv", ""],
   ["markdownTwain.model", ""],
   ["markdownTwain.reasoningEffort", "default"],
-  ["markdownTwain.maxConcurrentRequests", 4],
+  ["markdownTwain.maxConcurrentRequests", DEFAULT_MAX_CONCURRENT_REQUESTS],
   ["markdownTwain.defaultDisplayMode", "originalOnly"],
 ])("makes %s an application setting that defaults to %j", (name, defaultValue) => {
   const setting = manifest.contributes.configuration.properties[name];
