@@ -61,10 +61,12 @@ it.each([
   ["valid JSON array", "[]"],
   ["missing version", "{}"],
   ["older schema version", JSON.stringify({ version: 1, briefs: [], cache: [] })],
-  ["malformed cache field", JSON.stringify({ version: 2, briefs: [], cache: {} })],
+  ["missing clearedAt", JSON.stringify({ version: 2, briefs: [], cache: [] })],
+  ["invalid clearedAt", JSON.stringify({ version: 2, clearedAt: "bad", briefs: [], cache: [] })],
+  ["malformed cache field", JSON.stringify({ version: 2, clearedAt: 0, briefs: [], cache: {} })],
   [
     "malformed brief entry",
-    JSON.stringify({ version: 2, briefs: [["k", { context: "bad", blocks: [] }]], cache: [] }),
+    JSON.stringify({ version: 2, clearedAt: 0, briefs: [["k", { context: "bad", blocks: [] }]], cache: [] }),
   ],
 ])("logs a file with %s and loads nothing from it", (_label, raw) => {
   fs.writeFileSync(file, raw);
@@ -117,21 +119,23 @@ it("reports a copy it couldn't delete", () => {
   expect(errors).toEqual([expect.stringContaining(`Couldn't delete ${file}`)]);
 });
 
-it("discards a save that was prepared before a clear and ignores a stale file on load", () => {
+it("isolates cache files by clear generation so a stale save cannot resurrect old text or remove a newer generation", () => {
   const storeA = fileStore(file, log);
   const storeB = fileStore(file, log);
   expect(storeA.clear(1_000)).toBe(true);
-  // B started preparing its save when clearedAt was still 0; by the time it saves, A has cleared.
+  // B started preparing its save at generation 0; by the time it saves, A has cleared to generation 1_000.
   storeB.save(stored, 0);
   expect(storeA.load()).toBeUndefined();
   expect(fs.readdirSync(directory)).toEqual(["cache.json.cleared"]);
 
-  // Even if a pre-clear cache file is already on disk, load() ignores it because its clearedAt is older.
+  // Even if a pre-clear generation-0 cache file appears on disk, load() ignores it and clear() sweeps it up.
   fs.writeFileSync(file, JSON.stringify({ version: 2, clearedAt: 0, ...stored }));
   expect(storeA.load()).toBeUndefined();
 
-  // A post-clear save from A with clearedAt 1_000 loads normally and is not harmed by a stale save from B.
+  // A post-clear save from A at generation 1_000 loads cleanly and survives a stale save from B.
   storeA.save(stored, 1_000);
   storeB.save(stored, 0);
   expect(storeA.load()).toEqual(stored);
+  expect(storeA.clear(2_000)).toBe(true);
+  expect(fs.readdirSync(directory)).toEqual(["cache.json.cleared"]);
 });

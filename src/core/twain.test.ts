@@ -664,6 +664,7 @@ describe("Blocks already in the Target language", () => {
       "提示：Please don't delete it.",
       "提示：Yes, please delete it.",
       "提示：<https://example.com>Do not delete it.",
+      "提示：[https://example.com](https://example.com)Do not delete it.",
       "1 < please translate this sentence > 0",
       "使用 VS Code 打开[设置](https://example.com/settings)。",
       "运行 npm run build 构建项目",
@@ -681,6 +682,7 @@ describe("Blocks already in the Target language", () => {
       "提示：Please don't delete it.",
       "提示：Yes, please delete it.",
       "提示：<https://example.com>Do not delete it.",
+      "提示：[https://example.com](https://example.com)Do not delete it.",
       "1 < please translate this sentence > 0",
     ]);
   });

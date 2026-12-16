@@ -121,11 +121,12 @@ function visibleTextOf(inline: Token): string {
   let out = "";
   let inAutolink = false;
   for (const child of inline.children ?? []) {
-    if (child.type === "link_open" && child.markup === "autolink") {
-      inAutolink = true;
+    if (child.type === "link_open") {
+      if (child.markup === "autolink") inAutolink = true;
       out += " ";
-    } else if (child.type === "link_close" && inAutolink) {
+    } else if (child.type === "link_close") {
       inAutolink = false;
+      out += " ";
     } else if (inAutolink) {
     } else if (child.type === "text") {
       out += child.content;

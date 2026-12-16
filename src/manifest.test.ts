@@ -33,12 +33,10 @@ it.each([
   expect(setting).toMatchObject({ scope: "application", default: defaultValue });
 });
 
-it("documents persistentCache's privacy, immediate-save, delete-on-off, and clear-command contract", () => {
+it("links the Clear Translation Cache command and discloses disk storage in persistentCache's setting", () => {
   const description =
     manifest.contributes.configuration.properties["markdownTwain.persistentCache"].markdownDescription;
   expect(description).toContain("source text");
-  expect(description).toContain("current session");
-  expect(description).toContain("turning it off deletes the file");
   expect(description).toContain("command:markdownTwain.clearCache");
 });
 

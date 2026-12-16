@@ -20,14 +20,20 @@ const CACHE_VERSION = 2;
  */
 export function fileStore(file: string, log: Log): TranslationStore {
   const directory = path.dirname(file);
+  const baseName = path.basename(file);
   const marker = `${file}.cleared`;
-  /** Every window writes its own temporary file, so a failed or interrupted save can leave several. */
-  const temporaries = (): { files: string[]; ok: boolean } => {
+  /** Each clear generation uses its own path, so a stale save can never delete a newer generation's file. */
+  const generationFile = (generation: number): string => (generation === 0 ? file : `${file}.${generation}`);
+  /** Every window writes its own temporary file, and each clear generation has its own cache file. */
+  const leftovers = (): { files: string[]; ok: boolean } => {
     try {
-      const prefix = `${path.basename(file)}.`;
+      const prefix = `${baseName}.`;
       const files = fs
         .readdirSync(directory)
-        .filter((name) => name.startsWith(prefix) && name.endsWith(".tmp"))
+        .filter(
+          (name) =>
+            name.startsWith(prefix) && (name.endsWith(".tmp") || /^\d+$/.test(name.slice(prefix.length))),
+        )
         .map((name) => path.join(directory, name));
       return { files, ok: true };
     } catch (error) {
@@ -50,21 +56,25 @@ export function fileStore(file: string, log: Log): TranslationStore {
 
   return {
     load() {
+      const currentClearedAt = readClearedAt();
+      const target = generationFile(currentClearedAt);
       try {
-        const data: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+        const data: unknown = JSON.parse(fs.readFileSync(target, "utf8"));
         if (!isRecord(data) || data.version !== CACHE_VERSION) {
           log.error("Couldn't read the translation cache: unsupported cache version or format");
           return undefined;
         }
-        const savedClearedAt =
-          typeof data.clearedAt === "number" && Number.isFinite(data.clearedAt) ? data.clearedAt : 0;
-        if (savedClearedAt < readClearedAt()) return undefined;
+        if (typeof data.clearedAt !== "number" || !Number.isFinite(data.clearedAt) || data.clearedAt < 0) {
+          log.error("Couldn't read the translation cache: invalid cache format");
+          return undefined;
+        }
+        if (data.clearedAt < currentClearedAt) return undefined;
         const parsed = parseStoredTranslations(data);
         if (!parsed) {
           log.error("Couldn't read the translation cache: invalid cache format");
           return undefined;
         }
-        log.info(`Loaded the translation cache from ${file}`);
+        log.info(`Loaded the translation cache from ${target}`);
         return parsed;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -75,28 +85,24 @@ export function fileStore(file: string, log: Log): TranslationStore {
     },
     save(stored, expectedClearedAt) {
       if (isStale(expectedClearedAt)) return;
+      const generation = expectedClearedAt ?? readClearedAt();
+      const target = generationFile(generation);
       const temporary = `${file}.${process.pid}.tmp`;
-      const payload = JSON.stringify({
-        version: CACHE_VERSION,
-        clearedAt: expectedClearedAt ?? 0,
-        ...stored,
-      });
       try {
+        const payload = JSON.stringify({
+          version: CACHE_VERSION,
+          clearedAt: generation,
+          ...stored,
+        });
         fs.mkdirSync(directory, { recursive: true });
         fs.writeFileSync(temporary, payload);
         if (isStale(expectedClearedAt)) {
           fs.rmSync(temporary, { force: true });
           return;
         }
-        fs.renameSync(temporary, file);
-        // Only remove `file` if it still holds our stale payload, never another window's newer save.
-        if (isStale(expectedClearedAt)) {
-          try {
-            if (fs.readFileSync(file, "utf8") === payload) fs.rmSync(file, { force: true });
-          } catch {
-            // Already removed by clear or replaced by another window.
-          }
-        }
+        fs.renameSync(temporary, target);
+        // `target` is scoped to `generation`, so cleaning up a stale write cannot touch a newer generation's file.
+        if (isStale(expectedClearedAt)) fs.rmSync(target, { force: true });
       } catch (error) {
         log.error(`Couldn't save the translation cache: ${(error as Error).message}`);
         try {
@@ -118,7 +124,7 @@ export function fileStore(file: string, log: Log): TranslationStore {
           cleared = false;
         }
       }
-      const listed = temporaries();
+      const listed = leftovers();
       if (!listed.ok) cleared = false;
       for (const leftover of [file, ...listed.files]) {
         try {
