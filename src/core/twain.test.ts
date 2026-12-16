@@ -469,11 +469,12 @@ describe("scenario 4: batching", () => {
 });
 
 describe("scenario 5: sentinel and empty responses", () => {
-  const ALREADY = "这一段已经是简体中文。";
+  // Names only: sent, since it is Latin, and answered with the sentinel.
+  const NAMES = "markdown-twain, VS Code and Read Frog";
   const EMPTY = "The model skips this one.";
-  const doc = `First paragraph.\n\n${ALREADY}\n\n${EMPTY}\n`;
+  const doc = `First paragraph.\n\n${NAMES}\n\n${EMPTY}\n`;
   const answer = (block: string): string => {
-    if (block === ALREADY) return SENTINEL;
+    if (block === NAMES) return SENTINEL;
     if (block === EMPTY) return "";
     return fakeTranslation(block);
   };
@@ -487,16 +488,16 @@ describe("scenario 5: sentinel and empty responses", () => {
     expect(s.sent).toHaveLength(1);
 
     const bilingual = s.render(DOC, doc);
-    expect(bilingual).toContain(`<p>${ALREADY}</p>\n<p>`);
+    expect(bilingual).toContain(`<p>${NAMES}</p>\n<p>`);
     expect(bilingual).not.toContain("NO_TRANSLATION_NEEDED");
     await s.setDisplayMode("translationOnly");
     const translationOnly = s.render(DOC, doc);
-    expect(translationOnly).toContain(`<p>${ALREADY}</p>`);
+    expect(translationOnly).toContain(`<p>${NAMES}</p>`);
     expect(translationOnly).toContain("<p>译 First paragraph.</p>");
     await s.settle();
 
     // The retry from picking a translated mode re-sends only the empty Block.
-    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", ALREADY, EMPTY], [EMPTY]]);
+    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", NAMES, EMPTY], [EMPTY]]);
   });
 
   it("leaves an empty response part as source, doesn't re-request it on the next render, and sends it again on a retry", async () => {
@@ -515,7 +516,7 @@ describe("scenario 5: sentinel and empty responses", () => {
     await s.setDisplayMode("bilingual");
     s.render(DOC, doc);
     await s.settle();
-    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", ALREADY, EMPTY], [EMPTY]]);
+    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", NAMES, EMPTY], [EMPTY]]);
   });
 
   it("fires finishedWithFailures once, leaves the status someFailed, and sends the Block again on a Retry", async () => {
@@ -548,7 +549,7 @@ describe("scenario 5: sentinel and empty responses", () => {
     s.render(DOC, doc);
     await s.settle();
 
-    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", ALREADY, EMPTY], [EMPTY]]);
+    expect(s.sent.map((request) => request.blocks)).toEqual([["First paragraph.", NAMES, EMPTY], [EMPTY]]);
     expect(s.runEnds).toHaveLength(1);
     expect(s.twain.status).toEqual({ kind: "idle" });
     expect(s.render(DOC, doc)).toContain(`<div class="twain-t">译 ${EMPTY}</div>`);
@@ -557,24 +558,26 @@ describe("scenario 5: sentinel and empty responses", () => {
   it("treats a sentinel answer to a single-Block request the same way", async () => {
     const s = scenario({ reply });
     await s.setDisplayMode("bilingual");
-    s.render(DOC, `${ALREADY}\n`);
+    s.render(DOC, `${NAMES}\n`);
     await s.settle();
 
-    expect(s.render(DOC, `${ALREADY}\n`)).toBe(s.plainRender(`${ALREADY}\n`));
+    expect(s.render(DOC, `${NAMES}\n`)).toBe(s.plainRender(`${NAMES}\n`));
     await s.setDisplayMode("bilingual");
-    s.render(DOC, `${ALREADY}\n`);
+    s.render(DOC, `${NAMES}\n`);
     await s.settle();
     expect(s.sent).toHaveLength(1);
   });
 
   it("treats a response part identical to its Block like the sentinel", async () => {
-    const soft = "这一段已经是\n简体中文。";
+    const soft = "markdown-twain, VS Code\nand Read Frog";
     const doc = `First paragraph.\n\n${soft}\n`;
     // A model that echoes the Block instead of answering with the sentinel; the echo is of what was sent.
     const s = scenario({
       reply: (request) => ({
         content: joinResponseParts(
-          request.blocks.map((block) => (block.startsWith("这") ? block : fakeTranslation(block))),
+          request.blocks.map((block) =>
+            block.startsWith("markdown-twain") ? block : fakeTranslation(block),
+          ),
         ),
       }),
     });
@@ -608,6 +611,48 @@ describe("scenario 5: sentinel and empty responses", () => {
     expect(html.match(/class="twain-t"/g)).toHaveLength(1);
     await s.settle();
     expect(s.sent).toHaveLength(3);
+  });
+});
+
+describe("Blocks already in the Target language", () => {
+  it("sends nothing for a document already in the Target language, not even a Document brief", async () => {
+    const doc = "# 安装\n\n请在 VS Code 里检查文件设置。\n\n| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 42 |\n";
+    const s = scenario();
+    await s.setDisplayMode("bilingual");
+    expect(s.render(DOC, doc)).toBe(s.plainRender(doc));
+    await s.settle();
+    expect(s.requests).toHaveLength(0);
+
+    await s.setDisplayMode("translationOnly");
+    expect(s.render(DOC, doc)).toBe(s.plainRender(doc));
+    await s.settle();
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("sends the other Blocks of a mixed document, and keeps a translation when a Block in the Target language is added", async () => {
+    const heading = "## Permission denied\n";
+    const s = scenario();
+    await s.setDisplayMode("bilingual");
+    s.render(DOC, heading);
+    await s.settle();
+    expect(s.render(DOC, heading)).toContain('<div class="twain-t">译 Permission denied</div>');
+
+    const edited = `${heading}\n请检查文件设置。\n\n操作提示：Do not delete this file.\n`;
+    expect(s.render(DOC, edited)).toContain('<div class="twain-t">译 Permission denied</div>');
+    await s.settle();
+    expect(s.sent.map((request) => request.blocks)).toEqual([
+      ["Permission denied"],
+      ["操作提示：Do not delete this file."],
+    ]);
+
+    // With an empty cache the same document sends the same Blocks.
+    const fresh = scenario();
+    await fresh.setDisplayMode("bilingual");
+    fresh.render(DOC, edited);
+    await fresh.settle();
+    expect(fresh.sent.map((request) => request.blocks)).toEqual([
+      ["Permission denied", "操作提示：Do not delete this file."],
+    ]);
   });
 });
 

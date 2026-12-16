@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Blocks that need no translation are no longer sent: Blocks without letters, and, for a Chinese, Japanese or Korean Target language, Blocks already written in it. A document already in the Target language sends no request at all.
+
 ## 0.3.0
 
 - Set `markdownTwain.maxConcurrentRequests` to control how many translation requests a window sends at once. The default is still 4.

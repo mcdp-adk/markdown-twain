@@ -29,6 +29,8 @@ export interface TranslationContext {
   model: string;
   /** The Target language's English name. */
   targetLanguage: string;
+  /** The Target language's tag, such as `zh-Hans`. */
+  targetTag: string;
   system: string;
   userPrefix: string;
 }
@@ -53,6 +55,7 @@ export function translationContext(
     url: connection.url,
     model: connection.model,
     targetLanguage: englishName,
+    targetTag: tag,
     system,
     userPrefix,
   };
