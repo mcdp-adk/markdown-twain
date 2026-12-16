@@ -589,7 +589,7 @@
           "type": "boolean",
           "scope": "application",
           "default": false,
-          "markdownDescription": "Keep translations on disk across reloads, so a reloaded document shows its translations without new requests. The file holds the source text of up to 50,000 translated Blocks; turning this off deletes it. [Clear Translation Cache](command:markdownTwain.clearCache)"
+          "markdownDescription": "Keep the Translation cache on disk across reloads, so a reloaded document shows its translations without new requests. Turning this on saves the current session's cached translations to disk (up to 50,000 Blocks and their Document briefs); turning it off deletes the file. [Clear Translation Cache](command:markdownTwain.clearCache)"
         },
         "markdownTwain.defaultDisplayMode": {
           "type": "string",

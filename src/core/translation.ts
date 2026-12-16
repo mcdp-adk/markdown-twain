@@ -56,17 +56,27 @@ export interface TranslationDeps extends ConnectionDeps {
   log: Log;
 }
 
-/** The cache on disk: the Document briefs, and per translation context the Blocks cached under it. */
+/** A persisted Document brief together with fingerprints of the document's Blocks when it was written. */
+export interface StoredBrief {
+  context: TranslationContext;
+  blocks: string[];
+}
+
+/** The cache on disk: the Document briefs, and cached Blocks in chronological order. */
 export interface StoredTranslations {
-  /** Per brief key, the document's translation context with its Document brief. */
-  briefs: [string, TranslationContext][];
-  /** Per translation context key, raw Block Markdown → its entry. */
-  cache: [string, [string, CacheEntry][]][];
+  /** Per brief key, the document's translation context with its Document brief and Block fingerprints. */
+  briefs: [string, StoredBrief][];
+  /** Chronological cached Blocks: index into `briefs`, raw Block Markdown, and entry. */
+  cache: [number, string, CacheEntry][];
 }
 
 export interface TranslationStore {
   load(): StoredTranslations | undefined;
-  save(stored: StoredTranslations): void;
+  /**
+   * Replaces the cache on disk. When `expectedClearedAt` is given and a newer clear has been
+   * recorded since, the stale write is discarded instead of resurrecting cleared text.
+   */
+  save(stored: StoredTranslations, expectedClearedAt?: number): void;
   /**
    * Deletes the cache on disk, with anything a failed save left behind. Given `clearedAt`, it also
    * records that time for the other windows. False when something couldn't be deleted or recorded.
@@ -97,7 +107,7 @@ export type RunEnd =
 export interface RenderSession {
   readonly mode: DisplayMode;
   /** Returns a cached translation or records a miss for the current render. */
-  translationOf(rawBlockMarkdown: string): string | undefined;
+  translationOf(rawBlockMarkdown: string, visibleText?: string): string | undefined;
 }
 
 export interface TranslationExecution {
@@ -141,8 +151,10 @@ interface DocumentRender {
   briefKey: string;
   /** The Blocks missing from the cache. */
   misses: BlockInputs;
-  /** Every Block, in document order. */
+  /** Every Block that needs a request, in document order. */
   blocks: BlockInputs;
+  /** Fingerprints of every Block occurrence in this render, in document order. */
+  blockHashes: string[];
 }
 
 /** `noTranslationNeeded` comes from the sentinel or an echo, and renders as the source in every mode. */
@@ -157,8 +169,8 @@ interface Run {
   queue: (() => Promise<void>)[];
   inFlight: number;
   maxInFlight: number;
-  /** Per brief key in flight, the misses of the document's latest render, enqueued once its brief lands. */
-  awaitingBrief: Map<string, BlockInputs>;
+  /** Per brief key in flight, the misses and Block fingerprints of the document's latest render. */
+  awaitingBrief: Map<string, { misses: BlockInputs; blockHashes: string[] }>;
   /** Blocks the pending set has held. */
   blocksTotal: number;
   /** Blocks landed, failed ones included. */
@@ -174,11 +186,18 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   if (!persistent) deps.store.clear();
   const stored = persistent ? deps.store.load() : undefined;
   const cache = new Map<string, CacheEntry>();
-  for (const [key, blocks] of stored?.cache ?? []) {
-    for (const [content, entry] of blocks) cache.set(cacheKeyOf({ key }, content), entry);
+  for (const [briefIndex, content, entry] of stored?.cache ?? []) {
+    const storedBrief = stored?.briefs[briefIndex]?.[1];
+    if (storedBrief) cache.set(cacheKeyOf(storedBrief.context, content), entry);
   }
   /** Per brief key, the document's translation context with its Document brief; frozen once it lands. */
-  const briefs = new Map<string, TranslationContext>(stored?.briefs);
+  const briefs = new Map<string, TranslationContext>(
+    stored?.briefs.map(([briefKey, storedBrief]) => [briefKey, storedBrief.context]),
+  );
+  /** Per brief key, the Block-occurrence fingerprints when that brief was written. */
+  const briefBlocks = new Map<string, string[]>(
+    stored?.briefs.map(([briefKey, storedBrief]) => [briefKey, storedBrief.blocks]),
+  );
   /** Brief keys loaded from disk whose document hasn't been rendered in a translated mode yet. */
   const restoredBriefs = new Set(briefs.keys());
   /** When each cache key and brief key landed in this window; those loaded from disk have no time. */
@@ -271,6 +290,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   /** Until a document's brief lands, `context` is undefined and every Block is a miss. */
   function lookup(
     rawBlockMarkdown: string,
+    visibleText: string | undefined,
     context: TranslationContext | undefined,
     render: DocumentRender | undefined,
   ): string | undefined {
@@ -278,10 +298,13 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     const entry = cacheKey === undefined ? undefined : cache.get(cacheKey);
     const hasFailed = cacheKey !== undefined && failed.has(cacheKey);
     // A Block that needs no request renders as its source, as if the model had answered with the sentinel.
-    if (render && needsRequest(rawBlockMarkdown, render.base.targetTag)) {
-      const input = requestInput(rawBlockMarkdown);
-      render.blocks.set(rawBlockMarkdown, input);
-      if (entry === undefined && !hasFailed) render.misses.set(rawBlockMarkdown, input);
+    if (render) {
+      render.blockHashes.push(fingerprint(rawBlockMarkdown));
+      if (needsRequest(visibleText ?? rawBlockMarkdown, render.base.targetTag)) {
+        const input = requestInput(rawBlockMarkdown);
+        render.blocks.set(rawBlockMarkdown, input);
+        if (entry === undefined && !hasFailed) render.misses.set(rawBlockMarkdown, input);
+      }
     }
     return entry?.kind === "translation" ? entry.text : undefined;
   }
@@ -290,6 +313,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     if (mode === "originalOnly") {
       return { mode, translationOf: () => undefined };
     }
+    syncClear();
 
     // A copy, so that a brief landing later is built from the settings of this render.
     const settings = { ...deps.settings() };
@@ -302,7 +326,15 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       context = briefs.get(briefKey);
       // After a failed brief, the document has no misses until a retry.
       if (!failed.has(briefKey)) {
-        documentRender = { uri, settings, base, briefKey, misses: new Map(), blocks: new Map() };
+        documentRender = {
+          uri,
+          settings,
+          base,
+          briefKey,
+          misses: new Map(),
+          blocks: new Map(),
+          blockHashes: [],
+        };
         latestRenders.set(uri, documentRender);
         if (!halted) restartQuietPeriod();
       }
@@ -310,8 +342,8 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
 
     return {
       mode,
-      translationOf(rawBlockMarkdown) {
-        return lookup(rawBlockMarkdown, context, documentRender);
+      translationOf(rawBlockMarkdown, visibleText) {
+        return lookup(rawBlockMarkdown, visibleText, context, documentRender);
       },
     };
   }
@@ -331,9 +363,16 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     if (halted) return;
     for (const render of latestRenders.values()) {
       let context = briefs.get(render.briefKey);
-      if (context && restoredBriefs.delete(render.briefKey) && render.misses.size * 2 > render.blocks.size) {
+      const previousBlocks = briefBlocks.get(render.briefKey);
+      if (
+        context &&
+        restoredBriefs.delete(render.briefKey) &&
+        previousBlocks &&
+        mostlyChanged(previousBlocks, render.blockHashes)
+      ) {
         // A brief from an earlier session no longer fits a document that has mostly changed since.
         briefs.delete(render.briefKey);
+        briefBlocks.delete(render.briefKey);
         render.misses = render.blocks;
         context = undefined;
       }
@@ -377,7 +416,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   /** Enqueues a document's brief, unless it is pending; its latest misses wait for it. */
   function enqueueBrief(render: DocumentRender): void {
     const current = currentRun();
-    current.awaitingBrief.set(render.briefKey, render.misses);
+    current.awaitingBrief.set(render.briefKey, { misses: render.misses, blockHashes: render.blockHashes });
     if (current.pending.has(render.briefKey)) return;
     current.pending.add(render.briefKey);
     current.queue.push(() => dispatchBrief(current, render));
@@ -418,11 +457,22 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   }
 
   async function dispatchBrief(current: Run, render: DocumentRender): Promise<void> {
+    const dropIfNoMisses = () => {
+      if ((current.awaitingBrief.get(render.briefKey)?.misses.size ?? 0) > 0) return false;
+      current.inFlight--;
+      current.awaitingBrief.delete(render.briefKey);
+      current.pending.delete(render.briefKey);
+      landed(current);
+      return true;
+    };
+    if (dropIfNoMisses()) return;
+
     let brief: string;
     let connection: Connection;
     try {
       const checked = await dispatchPreflight(current, render.settings);
       if (!checked) return;
+      if (dropIfNoMisses()) return;
       connection = checked;
       const text = await deps.readDocument(render.uri);
       if (text === undefined) throw new Error("The document's text can't be read");
@@ -435,7 +485,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       if (!brief.trim()) throw new EmptyBriefError("Document brief came back empty. Retry translation.");
     } catch (error) {
       if (current === run) {
-        const covered = current.awaitingBrief.get(render.briefKey)?.size ?? render.misses.size;
+        const covered = current.awaitingBrief.get(render.briefKey)?.misses.size ?? render.misses.size;
         logRequestFailure(
           "Document brief",
           error,
@@ -450,12 +500,14 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     if (current !== run) return;
     current.inFlight--;
 
-    const misses = current.awaitingBrief.get(render.briefKey) ?? new Map();
+    const awaiting = current.awaitingBrief.get(render.briefKey);
+    const misses = awaiting?.misses ?? new Map();
     current.awaitingBrief.delete(render.briefKey);
     current.pending.delete(render.briefKey);
     const context = brief ? translationContext(render.settings, connection, brief) : undefined;
     if (context) {
       briefs.set(render.briefKey, context);
+      briefBlocks.set(render.briefKey, awaiting?.blockHashes ?? render.blockHashes);
       landedAt.set(render.briefKey, deps.clock.now());
       enqueueBatches(context, misses, render.settings);
     } else {
@@ -505,11 +557,9 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       const responsePart = responseParts?.[i];
       // Models often echo a Block already in the Target language instead of answering with the sentinel.
       if (responsePart === NO_TRANSLATION_SENTINEL || responsePart === miss.input) {
-        cache.set(miss.cacheKey, { kind: "noTranslationNeeded" });
-        landedAt.set(miss.cacheKey, deps.clock.now());
+        remember(miss.cacheKey, { kind: "noTranslationNeeded" });
       } else if (responsePart) {
-        cache.set(miss.cacheKey, { kind: "translation", text: responsePart });
-        landedAt.set(miss.cacheKey, deps.clock.now());
+        remember(miss.cacheKey, { kind: "translation", text: responsePart });
       } else {
         if (responseParts) deps.log.error(`A Block came back empty (${context.url}, model ${context.model})`);
         failed.add(miss.cacheKey);
@@ -543,6 +593,16 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     deps.log.error(`${failure} (${subject}, ${context.url}, model ${context.model})`);
   }
 
+  function remember(cacheKey: string, entry: CacheEntry): void {
+    cache.set(cacheKey, entry);
+    landedAt.set(cacheKey, deps.clock.now());
+  }
+
+  function syncClear(): void {
+    const latestClear = deps.store.clearedAt();
+    if (latestClear > clearedAt) forgetLandedBefore(latestClear);
+  }
+
   function stopSaveTimer(): void {
     if (saveTimer !== undefined) deps.clock.clearTimeout(saveTimer);
     saveTimer = undefined;
@@ -552,26 +612,35 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     if (persistent) saveTimer ??= deps.clock.setTimeout(save, SAVE_DELAY_MS);
   }
 
-  /** Saves the newest STORED_BLOCKS Blocks and their briefs, grouped by context so each brief is written once. */
+  /** Saves the newest STORED_BLOCKS Blocks in chronological order, referencing each brief once. */
   function save(): void {
     stopSaveTimer();
     if (!persistent) return;
-    const latestClear = deps.store.clearedAt();
-    if (latestClear > clearedAt) forgetLandedBefore(latestClear);
+    syncClear();
     // A Block is only found again through its document's brief, so Blocks without one aren't kept.
     const contexts = new Set([...briefs.values()].map((context) => context.key));
-    const kept = [...cache].filter(([cacheKey]) => contexts.has(contextKeyOf(cacheKey)));
-    const byContext = new Map<string, [string, CacheEntry][]>();
-    for (const [cacheKey, entry] of kept.slice(-STORED_BLOCKS)) {
-      const key = contextKeyOf(cacheKey);
-      const blocks = byContext.get(key) ?? [];
-      blocks.push([cacheKey.slice(key.length + 1), entry]);
-      byContext.set(key, blocks);
-    }
-    deps.store.save({
-      briefs: [...briefs].filter(([, context]) => byContext.has(context.key)),
-      cache: [...byContext],
+    const kept = [...cache]
+      .filter(([cacheKey]) => contexts.has(contextKeyOf(cacheKey)))
+      .slice(-STORED_BLOCKS);
+    if (kept.length === 0) return;
+    const usedContexts = new Set(kept.map(([cacheKey]) => contextKeyOf(cacheKey)));
+    const savedBriefs = [...briefs]
+      .filter(([, context]) => usedContexts.has(context.key))
+      .map(([briefKey, context]): [string, StoredBrief] => [
+        briefKey,
+        { context, blocks: briefBlocks.get(briefKey) ?? [] },
+      ]);
+    const indexByContext = new Map<string, number>();
+    savedBriefs.forEach(([, storedBrief], index) => {
+      if (!indexByContext.has(storedBrief.context.key)) indexByContext.set(storedBrief.context.key, index);
     });
+    const savedCache: [number, string, CacheEntry][] = [];
+    for (const [cacheKey, entry] of kept) {
+      const key = contextKeyOf(cacheKey);
+      const index = indexByContext.get(key);
+      if (index !== undefined) savedCache.push([index, cacheKey.slice(key.length + 1), entry]);
+    }
+    deps.store.save({ briefs: savedBriefs, cache: savedCache }, clearedAt);
   }
 
   /** Another window cleared the cache: what this window holds from before then must not be written back. */
@@ -581,6 +650,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     for (const key of [...cache.keys()].filter(before)) cache.delete(key);
     for (const key of [...briefs.keys()].filter(before)) {
       briefs.delete(key);
+      briefBlocks.delete(key);
       restoredBriefs.delete(key);
     }
     for (const key of [...landedAt.keys()].filter(before)) landedAt.delete(key);
@@ -665,13 +735,14 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       abortRun();
       cache.clear();
       briefs.clear();
+      briefBlocks.clear();
       restoredBriefs.clear();
       landedAt.clear();
       clearFailures();
       stopSaveTimer();
-      // While the setting is on, other windows may still hold the old Blocks; the time tells them to drop them.
-      clearedAt = deps.clock.now();
-      const cleared = deps.store.clear(persistent ? clearedAt : undefined);
+      // Always record the clear time so other windows drop old Blocks even if persistentCache is currently off.
+      clearedAt = Math.max(deps.clock.now(), deps.store.clearedAt() + 1, clearedAt + 1);
+      const cleared = deps.store.clear(clearedAt);
       if (mode !== "originalOnly") deps.refresh();
       updateStatus();
       return cleared;
@@ -712,6 +783,30 @@ function contextKeyOf(cacheKey: string): string {
 /** A document URI under its translation context without the brief. It can't equal a cache key, which starts with `{`. */
 function briefKeyOf(uri: string, base: TranslationContext): string {
   return `${uri}\n${base.key}`;
+}
+
+/** A short deterministic fingerprint of a Block's text, so disk briefs don't duplicate raw source text. */
+function fingerprint(text: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= BigInt(text.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(36);
+}
+
+/** Whether more than half of `current` Block occurrences are absent from `previous`. */
+function mostlyChanged(previous: readonly string[], current: readonly string[]): boolean {
+  if (previous.length === 0) return false;
+  const remaining = new Map<string, number>();
+  for (const hash of previous) remaining.set(hash, (remaining.get(hash) ?? 0) + 1);
+  let changed = 0;
+  for (const hash of current) {
+    const count = remaining.get(hash) ?? 0;
+    if (count > 0) remaining.set(hash, count - 1);
+    else changed++;
+  }
+  return changed * 2 > current.length;
 }
 
 /**

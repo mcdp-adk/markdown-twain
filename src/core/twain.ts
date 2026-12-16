@@ -49,7 +49,7 @@ export function createTwain(deps: TwainDeps): Twain {
         }
         const where = blockOf(tokens[i - 1], token);
         const source = this.renderInline(token.children ?? [], options, env);
-        const translation = where && session.translationOf(token.content);
+        const translation = where && session.translationOf(token.content, visibleTextOf(token));
         if (translation == null) {
           out += source;
           continue;
@@ -114,4 +114,22 @@ function blockOf(open: Token | undefined, inline: Token): "outer" | "inner" | nu
     default:
       return null;
   }
+}
+
+/** Visible prose text from parsed inline tokens, without code, math, HTML tags, images, or link targets. */
+function visibleTextOf(inline: Token): string {
+  let out = "";
+  for (const child of inline.children ?? []) {
+    if (child.type === "text") out += child.content;
+    else if (
+      child.type === "softbreak" ||
+      child.type === "hardbreak" ||
+      child.type === "code_inline" ||
+      child.type === "html_inline" ||
+      child.type === "math_inline"
+    ) {
+      out += " ";
+    }
+  }
+  return out;
 }

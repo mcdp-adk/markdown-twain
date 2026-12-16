@@ -51,3 +51,7 @@ _Avoid_: output language, destination language, to-language
 **Document brief**:
 A short summary of a document plus its key terms and how each is translated, produced once per document before its **Blocks** are translated and sent along with every translation request, so that separately translated **Blocks** stay consistent.
 _Avoid_: summary, context, glossary
+
+**Translation cache**:
+The single store of translated **Blocks** and **Document briefs**, kept in memory by default and optionally persisted on disk across reloads.
+_Avoid_: disk cache, history, saved translations

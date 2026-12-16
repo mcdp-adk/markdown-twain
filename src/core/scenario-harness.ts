@@ -89,7 +89,8 @@ export function memoryStore(saved?: StoredTranslations, options: { failClear?: b
       return saved;
     },
     load: () => saved && structuredClone(saved),
-    save: (stored) => {
+    save: (stored, expectedClearedAt) => {
+      if (expectedClearedAt !== undefined && clearedAt > expectedClearedAt) return;
       saved = structuredClone(stored);
     },
     clear: (at) => {

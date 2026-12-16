@@ -10,8 +10,24 @@ let file: string;
 let errors: string[];
 const log = { info: () => {}, error: (message: string) => errors.push(message) };
 const stored: StoredTranslations = {
-  briefs: [],
-  cache: [['{"context":1}', [["Hello.", { kind: "translation", text: "你好。" }]]]],
+  briefs: [
+    [
+      "file:///doc.md",
+      {
+        context: {
+          key: '{"context":1}',
+          url: "https://example.com",
+          model: "test/model",
+          targetLanguage: "Simplified Chinese",
+          targetTag: "zh-Hans",
+          system: "system",
+          userPrefix: "prefix",
+        },
+        blocks: ["abc"],
+      },
+    ],
+  ],
+  cache: [[0, "Hello.", { kind: "translation", text: "你好。" }]],
 };
 /** Makes `file` a directory with something in it, so renaming onto it or deleting it fails. */
 const blockFile = () => fs.mkdirSync(path.join(file, "blocker"), { recursive: true });
@@ -38,6 +54,31 @@ it("logs a file it can't read and loads nothing from it", () => {
   fs.writeFileSync(file, "{ not json");
   expect(fileStore(file, log).load()).toBeUndefined();
   expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
+});
+
+it("logs a file with an invalid cache structure and loads nothing from it", () => {
+  fs.writeFileSync(file, JSON.stringify({ version: 1, briefs: [], cache: {} }));
+  expect(fileStore(file, log).load()).toBeUndefined();
+  expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
+
+  errors = [];
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: 1, briefs: [["k", { context: "bad", blocks: [] }]], cache: [] }),
+  );
+  expect(fileStore(file, log).load()).toBeUndefined();
+  expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
+});
+
+it("reports when the cache directory cannot be read during clear, while treating a missing directory as clean", () => {
+  const missing = path.join(directory, "does-not-exist", "cache.json");
+  expect(fileStore(missing, log).clear()).toBe(true);
+  expect(errors).toEqual([]);
+
+  const blocker = path.join(directory, "not-a-directory");
+  fs.writeFileSync(blocker, "file");
+  expect(fileStore(path.join(blocker, "cache.json"), log).clear()).toBe(false);
+  expect(errors.length).toBeGreaterThan(0);
 });
 
 it("removes its temporary file when a save fails", () => {
@@ -70,4 +111,14 @@ it("reports a copy it couldn't delete", () => {
   blockFile();
   expect(fileStore(file, log).clear(1_000)).toBe(false);
   expect(errors).toEqual([expect.stringContaining(`Couldn't delete ${file}`)]);
+});
+
+it("discards a save that was prepared before a clear", () => {
+  const storeA = fileStore(file, log);
+  const storeB = fileStore(file, log);
+  expect(storeA.clear(1_000)).toBe(true);
+  // B started preparing its save when clearedAt was still 0; by the time it saves, A has cleared.
+  storeB.save(stored, 0);
+  expect(storeA.load()).toBeUndefined();
+  expect(fs.readdirSync(directory)).toEqual(["cache.json.cleared"]);
 });

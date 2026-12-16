@@ -6,8 +6,9 @@
 // and Traditional Chinese share most characters: a Block counts as Simplified when it has no
 // character found only in Big5, and as Traditional when it has none found only in GB2312.
 
-/** Four Latin words apart only by spaces read as a phrase to translate, not a name or a term. */
-const LATIN_PHRASE = /\p{Script=Latin}+(?:\s+\p{Script=Latin}+){3}/u;
+const LATIN_WORD = /\p{Script=Latin}+(?:['’]\p{Script=Latin}+)*/u;
+/** Four Latin words apart by spaces (with optional light clause punctuation) read as a phrase to translate. */
+const LATIN_PHRASE = new RegExp(`${LATIN_WORD.source}(?:[,;:]?\\s+${LATIN_WORD.source}){3}`, "u");
 
 const isHan = (char: string) => /\p{Script=Han}/u.test(char);
 const isKana = (char: string) => /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(char);
@@ -16,13 +17,9 @@ const isLatin = (char: string) => /\p{Script=Latin}/u.test(char);
 /** Letters no one script owns, such as the length mark in /vjuː/ or the Japanese ー. */
 const isShared = (char: string) => /[\p{Script=Common}\p{Script=Inherited}]/u.test(char);
 
-/** A Block's text without inline code, link targets, HTML and URLs, which are never translated. */
-function plainText(markdown: string): string {
-  return markdown
-    .replace(/`[^`]*`/g, " ")
-    .replace(/\]\([^)]*\)/g, "]")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/https?:\/\/\S+/g, " ");
+/** Visible prose without bare URLs, which are never translated. */
+function plainText(visibleText: string): string {
+  return visibleText.replace(/https?:\/\/\S+/g, " ");
 }
 
 /** The Han characters `encoding` decodes the two-byte codes with these lead and trail bytes to. */
@@ -85,8 +82,8 @@ function inTargetScript(letters: string[], targetTag: string): boolean {
  * letters, or when its letters are in the Target language's script apart from Latin names and
  * terms, with no Latin phrase among them.
  */
-export function needsRequest(rawBlockMarkdown: string, targetTag: string): boolean {
-  const text = plainText(rawBlockMarkdown);
+export function needsRequest(visibleText: string, targetTag: string): boolean {
+  const text = plainText(visibleText);
   const letters = (text.match(/\p{L}/gu) ?? []).filter((char) => !isShared(char));
   if (letters.length === 0) return false;
   if (LATIN_PHRASE.test(text)) return true;

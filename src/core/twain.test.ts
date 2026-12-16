@@ -656,6 +656,52 @@ describe("Blocks already in the Target language", () => {
       ["Permission denied", "操作提示：Do not delete this file."],
     ]);
   });
+
+  it("judges visible prose so Markdown formatting, contractions, commas, and angle brackets do not suppress translation", async () => {
+    const doc = [
+      "操作提示：Do **not** delete this file.",
+      "操作提示：Do not [delete this file](https://example.com).",
+      "提示：Please don't delete it.",
+      "提示：Yes, please delete it.",
+      "1 < please translate this sentence > 0",
+      "使用 VS Code 打开[设置](https://example.com/settings)。",
+      "运行 npm run build 构建项目",
+      "选择你的学习路径 {#pick-your-learning-path}",
+      "Vue (发音为 /vjuː/，类似 **view**) 是一款用于构建用户界面的 JavaScript 框架。",
+      "`npm run build`",
+    ].join("\n\n");
+    const s = scenario();
+    await s.setDisplayMode("bilingual");
+    s.render(DOC, doc);
+    await s.settle();
+    expect(s.sent.flatMap((request) => request.blocks)).toEqual([
+      "操作提示：Do **not** delete this file.",
+      "操作提示：Do not [delete this file](https://example.com).",
+      "提示：Please don't delete it.",
+      "提示：Yes, please delete it.",
+      "1 < please translate this sentence > 0",
+    ]);
+  });
+
+  it("skips a queued Document brief when the document turns into Target language before dispatch", async () => {
+    const docA = "file:///a.md";
+    const docB = "file:///b.md";
+    const s = scenario({ settings: { maxConcurrentRequests: 1 }, latencyMs: 5_000 });
+    await s.setDisplayMode("bilingual");
+
+    s.render(docA, "English A.\n");
+    await s.advance(QUIET_MS);
+    s.render(docB, "English B.\n");
+    await s.advance(QUIET_MS);
+
+    // While A still occupies the sole concurrency slot, B becomes pure Target language.
+    s.render(docB, "全部改成简体中文。\n");
+    await s.advance(QUIET_MS);
+    await s.settle();
+
+    expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(s.sent.flatMap((request) => request.blocks)).toEqual(["English A."]);
+  });
 });
 
 describe("scenario 6: Document brief", () => {
@@ -934,8 +980,7 @@ describe("markdownTwain.maxConcurrentRequests", () => {
 
 describe("markdownTwain.persistentCache", () => {
   const doc = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n";
-  const savedBlocks = (store: MemoryStore) =>
-    store.saved?.cache.flatMap(([, blocks]) => blocks.map(([content]) => content));
+  const savedBlocks = (store: MemoryStore) => store.saved?.cache.map(([, content]) => content);
 
   /** A window that translates `text` and settles, with the setting on unless `persistentCache` says otherwise. */
   async function windowTranslating(store: MemoryStore, text = doc, persistentCache = true) {
@@ -997,38 +1042,79 @@ describe("markdownTwain.persistentCache", () => {
   });
 
   it("keeps the newest 50,000 Blocks that have a Document brief, and only the briefs with Blocks", async () => {
-    const context = (key: string) => ({
-      key,
-      url: "",
-      model: "",
-      targetLanguage: "",
-      targetTag: "",
-      system: "",
-      userPrefix: "",
-    });
-    const entry = { kind: "noTranslationNeeded" } as const;
-    const old = Array.from({ length: 50_000 }, (_, i): [string, typeof entry] => [`Old ${i}.`, entry]);
-    const store = memoryStore({
-      briefs: [
-        ["file:///old.md", context('{"old":true}')],
-        ["file:///gone.md", context('{"gone":true}')],
-      ],
-      cache: [
-        ['{"old":true}', old],
-        ['{"orphan":true}', [["Orphan.", entry]]],
-      ],
-    });
+    const store = memoryStore();
+    const oldDoc = "file:///old.md";
+    const goneDoc = "file:///gone.md";
+
+    // Seed two real briefs (oldDoc and goneDoc) and pad oldDoc to 50,000 cached Blocks.
+    const seed = scenario({ store, persistentCache: true });
+    await seed.setDisplayMode("bilingual");
+    seed.render(oldDoc, "Old 0.\n");
+    seed.render(goneDoc, "Gone.\n");
+    await seed.settle();
+
+    const seeded = store.saved;
+    expect(seeded).toBeDefined();
+    if (!seeded) return;
+    const oldBriefIndex = seeded.briefs.findIndex(([briefKey]) => briefKey.startsWith(oldDoc));
+    expect(oldBriefIndex).toBeGreaterThanOrEqual(0);
+    // Keep only goneDoc's brief (with no Blocks) and 50,000 Blocks under oldDoc.
+    seeded.cache = Array.from({ length: 50_000 }, (_, i) => [
+      oldBriefIndex,
+      `Old ${i}.`,
+      { kind: "noTranslationNeeded" as const },
+    ]);
+
     await windowTranslating(store);
 
     const blocks = savedBlocks(store) ?? [];
     expect(blocks).toHaveLength(50_000);
     expect(blocks[0]).toBe("Old 3.");
-    expect(blocks).not.toContain("Orphan.");
     expect(blocks.slice(-3)).toEqual(["Title", "First paragraph.", "Second paragraph."]);
     expect(store.saved?.briefs.map(([briefKey]) => briefKey)).toEqual([
-      "file:///old.md",
+      expect.stringMatching(/^file:\/\/\/old\.md\n/),
       expect.stringMatching(/^file:\/\/\/doc\.md\n/),
     ]);
+  });
+
+  it("evicts the oldest Blocks across reloads rather than scrambling order by document", async () => {
+    const store = memoryStore();
+    const docA = "file:///a.md";
+    const docB = "file:///b.md";
+    const docC = "file:///c.md";
+
+    // A1 lands first, then 49,998 Blocks of B, then A2 (newest).
+    const first = scenario({ store, persistentCache: true });
+    await first.setDisplayMode("bilingual");
+    first.render(docA, "A1.\n");
+    first.render(docB, "Old 0.\n");
+    await first.settle();
+
+    // Pad B's saved cache to 49,998 entries using the real brief index produced for B.
+    const saved = store.saved;
+    expect(saved).toBeDefined();
+    if (!saved) return;
+    const bIndex = saved.briefs.findIndex(([briefKey]) => briefKey.startsWith(docB));
+    expect(bIndex).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i < 49_998; i++) saved.cache.push([bIndex, `Old ${i}.`, { kind: "noTranslationNeeded" }]);
+
+    // Reload, then translate A2 so A2 is newer than every Block of B.
+    const second = scenario({ store, persistentCache: true });
+    await second.setDisplayMode("bilingual");
+    second.render(docA, "A1.\n\nA2.\n");
+    await second.settle();
+
+    // Reload again, then add 2 new Blocks in C; A1 and Old 0 should be evicted, while A2 stays cached.
+    const third = scenario({ store, persistentCache: true });
+    await third.setDisplayMode("bilingual");
+    third.render(docC, "C1.\n\nC2.\n");
+    await third.settle();
+
+    const fourth = scenario({ store, persistentCache: true });
+    await fourth.setDisplayMode("bilingual");
+    const html = fourth.render(docA, "A1.\n\nA2.\n");
+    expect(html).toContain("译 A2.");
+    expect(html).not.toContain("译 A1.");
   });
 
   it("saves every few seconds while a run goes on, so a reload keeps what has landed", async () => {
@@ -1042,8 +1128,38 @@ describe("markdownTwain.persistentCache", () => {
     expect(s.twain.status.kind).toBe("translating");
     expect(savedBlocks(store)).toHaveLength(16);
 
+    // Reloading mid-run keeps the saved Document brief and the 16 landed Blocks, sending only the remaining 24.
+    const reloaded = scenario({ store, persistentCache: true });
+    await reloaded.setDisplayMode("bilingual");
+    const html = reloaded.render(DOC, long);
+    expect(html).toContain("译 Paragraph 1.");
+    expect(html).toContain("译 Paragraph 16.");
+    await reloaded.settle();
+    expect(reloaded.requests.map((request) => request.kind)).not.toContain("brief");
+    expect(reloaded.sent.flatMap((request) => request.blocks)).toEqual(
+      Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 17}.`),
+    );
+
     await s.settle();
     expect(savedBlocks(store)).toHaveLength(40);
+  });
+
+  it("counts repeated Blocks by occurrence when checking whether a reloaded document has mostly changed", async () => {
+    const store = memoryStore();
+    await windowTranslating(store, "Repeated.\n\nRepeated.\n\nRepeated.\n\nFirst.\n\nSecond.\n");
+
+    const s = await windowTranslating(store, "Changed.\n\nChanged.\n\nChanged.\n\nFirst.\n\nSecond.\n");
+    expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(s.sent[0].blocks).toEqual(["Changed.", "First.", "Second."]);
+  });
+
+  it("keeps Target-language Blocks out of requests when a reloaded mixed document refreshes its Document brief", async () => {
+    const store = memoryStore();
+    await windowTranslating(store, "第一段中文。\n\nOne.\n\nTwo.\n\nThree.\n");
+
+    const s = await windowTranslating(store, "第一段中文。\n\nNew one.\n\nNew two.\n\nNew three.\n");
+    expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(s.sent[0].blocks).toEqual(["New one.", "New two.", "New three."]);
   });
 
   it("saves what is in memory when turned on and deletes the file when turned off, without restarting translation", async () => {
@@ -1084,6 +1200,37 @@ describe("markdownTwain.persistentCache", () => {
       ["Another document."],
       ["Title", "First paragraph.", "Second paragraph."],
     ]);
+  });
+
+  it("drops cleared translations in another window on its next render without waiting for a save", async () => {
+    const store = memoryStore();
+    const a = await windowTranslating(store);
+    const b = scenario({ store, persistentCache: true });
+    await b.setDisplayMode("bilingual");
+    expect(b.render(DOC, doc)).toContain("译 First paragraph.");
+
+    expect(a.twain.clearCache()).toBe(true);
+    expect(b.render(DOC, doc)).not.toContain("译");
+    await b.settle();
+    expect(b.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+  });
+
+  it("keeps a clear made while persistentCache is off when another window turns it back on", async () => {
+    const store = memoryStore();
+    const a = await windowTranslating(store);
+    const b = scenario({ store, persistentCache: true });
+
+    a.persistentCache = false;
+    a.twain.settingsChanged();
+    b.persistentCache = false;
+    b.twain.settingsChanged();
+
+    await a.setDisplayMode("originalOnly");
+    expect(a.twain.clearCache()).toBe(true);
+
+    b.persistentCache = true;
+    b.twain.settingsChanged();
+    expect(savedBlocks(store) ?? []).toEqual([]);
   });
 
   it("reports a clear that left a copy on disk", async () => {
