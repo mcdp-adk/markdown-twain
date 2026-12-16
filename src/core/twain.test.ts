@@ -3,6 +3,8 @@ import {
   fakeTranslation,
   joinResponseParts,
   LATENCY_MS,
+  type MemoryStore,
+  memoryStore,
   QUIET_MS,
   type Reply,
   SENTINEL,
@@ -927,6 +929,185 @@ describe("markdownTwain.maxConcurrentRequests", () => {
     expect(s.sent).toHaveLength(20);
     // Document B's 10 batches go out together.
     expect(s.maxInFlight).toBe(10);
+  });
+});
+
+describe("markdownTwain.persistentCache", () => {
+  const doc = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n";
+  const savedBlocks = (store: MemoryStore) =>
+    store.saved?.cache.flatMap(([, blocks]) => blocks.map(([content]) => content));
+
+  /** A window that translates `text` and settles, with the setting on unless `persistentCache` says otherwise. */
+  async function windowTranslating(store: MemoryStore, text = doc, persistentCache = true) {
+    const s = scenario({ store, persistentCache });
+    await s.setDisplayMode("bilingual");
+    s.render(DOC, text);
+    await s.settle();
+    return s;
+  }
+
+  it("is off by default: nothing is saved, and a cache an earlier session saved is deleted", async () => {
+    const store = memoryStore();
+    await windowTranslating(store);
+    expect(savedBlocks(store)).toEqual(["Title", "First paragraph.", "Second paragraph."]);
+
+    const s = await windowTranslating(store, doc, false);
+    expect(s.sent).toHaveLength(1);
+    expect(store.saved).toBeUndefined();
+  });
+
+  it("shows a reloaded document's translations at once, with no request", async () => {
+    const store = memoryStore();
+    await windowTranslating(store);
+
+    const s = scenario({ store, persistentCache: true });
+    await s.setDisplayMode("bilingual");
+    const html = s.render(DOC, doc);
+    await s.settle();
+    expect(html).toContain("译 First paragraph.");
+    expect(html).toContain("译 Second paragraph.");
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("sends only the edited Blocks of a mostly unchanged document, under its saved Document brief", async () => {
+    const store = memoryStore();
+    const before = await windowTranslating(store);
+
+    const s = await windowTranslating(store, doc.replace("Second paragraph.", "Second paragraph, edited."));
+    expect(s.requests.map((request) => request.kind)).toEqual(["translation"]);
+    expect(s.sent[0].blocks).toEqual(["Second paragraph, edited."]);
+    expect(s.sent[0].system).toBe(before.sent[0].system);
+  });
+
+  it("writes a new Document brief once a reloaded document has mostly changed, then keeps it", async () => {
+    const store = memoryStore();
+    await windowTranslating(store);
+
+    const changed = "A new opening.\n\n# Title\n\nA new paragraph.\n";
+    const s = await windowTranslating(store, changed);
+    expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(s.sent[0].system).toContain('A brief of "A new opening."');
+    expect(s.sent[0].blocks).toEqual(["A new opening.", "Title", "A new paragraph."]);
+    expect(savedBlocks(store)).toEqual(["A new opening.", "Title", "A new paragraph."]);
+
+    // Within a session the brief stays frozen, however much the document changes.
+    s.render(DOC, "Another opening.\n\n# Title\n\nAnother paragraph.\n");
+    await s.settle();
+    expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation", "translation"]);
+  });
+
+  it("keeps the newest 50,000 Blocks that have a Document brief, and only the briefs with Blocks", async () => {
+    const context = (key: string) => ({
+      key,
+      url: "",
+      model: "",
+      targetLanguage: "",
+      targetTag: "",
+      system: "",
+      userPrefix: "",
+    });
+    const entry = { kind: "noTranslationNeeded" } as const;
+    const old = Array.from({ length: 50_000 }, (_, i): [string, typeof entry] => [`Old ${i}.`, entry]);
+    const store = memoryStore({
+      briefs: [
+        ["file:///old.md", context('{"old":true}')],
+        ["file:///gone.md", context('{"gone":true}')],
+      ],
+      cache: [
+        ['{"old":true}', old],
+        ['{"orphan":true}', [["Orphan.", entry]]],
+      ],
+    });
+    await windowTranslating(store);
+
+    const blocks = savedBlocks(store) ?? [];
+    expect(blocks).toHaveLength(50_000);
+    expect(blocks[0]).toBe("Old 3.");
+    expect(blocks).not.toContain("Orphan.");
+    expect(blocks.slice(-3)).toEqual(["Title", "First paragraph.", "Second paragraph."]);
+    expect(store.saved?.briefs.map(([briefKey]) => briefKey)).toEqual([
+      "file:///old.md",
+      expect.stringMatching(/^file:\/\/\/doc\.md\n/),
+    ]);
+  });
+
+  it("saves every few seconds while a run goes on, so a reload keeps what has landed", async () => {
+    const store = memoryStore();
+    const long = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    const s = scenario({ store, persistentCache: true, latencyMs: 2_000 });
+    await s.setDisplayMode("bilingual");
+    s.render(DOC, long);
+    // The brief lands after 2 seconds; the save 3 seconds later holds the first 4 batches, which landed in between.
+    await s.advance(QUIET_MS + 2_000 + 3_000 + 1);
+    expect(s.twain.status.kind).toBe("translating");
+    expect(savedBlocks(store)).toHaveLength(16);
+
+    await s.settle();
+    expect(savedBlocks(store)).toHaveLength(40);
+  });
+
+  it("saves what is in memory when turned on and deletes the file when turned off, without restarting translation", async () => {
+    const store = memoryStore();
+    const s = await windowTranslating(store, doc, false);
+    const refreshes = s.refreshes;
+
+    s.persistentCache = true;
+    s.twain.settingsChanged();
+    expect(savedBlocks(store)).toEqual(["Title", "First paragraph.", "Second paragraph."]);
+
+    s.persistentCache = false;
+    s.twain.settingsChanged();
+    expect(store.saved).toBeUndefined();
+    expect(s.refreshes).toBe(refreshes);
+  });
+
+  it("keeps a clear from one window when another window still holds the old Blocks", async () => {
+    const store = memoryStore();
+    const a = await windowTranslating(store);
+    // Window B loads the same cache but never renders the first document.
+    const b = scenario({ store, persistentCache: true });
+    await b.setDisplayMode("bilingual");
+
+    expect(a.twain.clearCache()).toBe(true);
+    expect(store.saved).toBeUndefined();
+    b.render("file:///other.md", "Another document.\n");
+    await b.settle();
+    expect(savedBlocks(store)).toEqual(["Another document."]);
+    expect(store.saved?.briefs.map(([briefKey]) => briefKey)).toEqual([
+      expect.stringMatching(/^file:\/\/\/other\.md\n/),
+    ]);
+
+    // B dropped its old copy too, so the first document is translated again there.
+    b.render(DOC, doc);
+    await b.settle();
+    expect(b.sent.map((request) => request.blocks)).toEqual([
+      ["Another document."],
+      ["Title", "First paragraph.", "Second paragraph."],
+    ]);
+  });
+
+  it("reports a clear that left a copy on disk", async () => {
+    const store = memoryStore(undefined, { failClear: true });
+    const s = await windowTranslating(store);
+    expect(s.twain.clearCache()).toBe(false);
+  });
+
+  it("forgets every translation, in memory and on disk, on Clear Translation Cache", async () => {
+    const store = memoryStore();
+    const s = await windowTranslating(store);
+    const refreshes = s.refreshes;
+
+    s.twain.clearCache();
+    expect(store.saved).toBeUndefined();
+    expect(s.refreshes - refreshes).toBe(1);
+    expect(s.render(DOC, doc)).not.toContain("译");
+    await s.settle();
+    expect(s.requests.map((request) => request.kind)).toEqual([
+      "brief",
+      "translation",
+      "brief",
+      "translation",
+    ]);
   });
 });
 

@@ -7,6 +7,7 @@ import MarkdownIt, { type MarkdownIt as MarkdownItInstance } from "markdown-it";
 import frontMatter from "markdown-it-front-matter";
 import { vi } from "vitest";
 import type { Settings } from "./request.ts";
+import type { StoredTranslations, TranslationStore } from "./translation.ts";
 import { createTwain, type DisplayMode, type RunEnd, type Status } from "./twain.ts";
 
 export { QUIET_MS } from "./twain.ts";
@@ -69,6 +70,36 @@ export interface ScenarioOptions {
   ignoreAbort?: boolean;
   /** How long reading the API key takes before a request can start. */
   secretLatencyMs?: number;
+  /** `markdownTwain.persistentCache` when the core starts; off unless set. */
+  persistentCache?: boolean;
+  /** The cache on disk; pass the same store to a second scenario to reload. */
+  store?: MemoryStore;
+}
+
+export type MemoryStore = TranslationStore & { readonly saved: StoredTranslations | undefined };
+
+/**
+ * The cache on disk, kept in memory the way the adapter keeps it in a file. Windows that share
+ * one store share the disk. `failClear` simulates a cache file that can't be deleted.
+ */
+export function memoryStore(saved?: StoredTranslations, options: { failClear?: boolean } = {}): MemoryStore {
+  let clearedAt = 0;
+  return {
+    get saved() {
+      return saved;
+    },
+    load: () => saved && structuredClone(saved),
+    save: (stored) => {
+      saved = structuredClone(stored);
+    },
+    clear: (at) => {
+      if (at !== undefined) clearedAt = at;
+      if (options.failClear) return false;
+      saved = undefined;
+      return true;
+    },
+    clearedAt: () => clearedAt,
+  };
 }
 
 export function scenario(options: ScenarioOptions = {}) {
@@ -86,6 +117,8 @@ export function scenario(options: ScenarioOptions = {}) {
     ...options.settings,
   };
   const env = options.env ?? { OPENROUTER_API_KEY: "sk-or-env-key" };
+  let persistentCache = options.persistentCache ?? false;
+  const store = options.store ?? memoryStore();
   const secrets = options.secrets ?? {};
   const reply =
     options.reply ?? ((request) => ({ content: joinResponseParts(request.blocks.map(fakeTranslation)) }));
@@ -156,6 +189,8 @@ export function scenario(options: ScenarioOptions = {}) {
     },
     env,
     readDocument: async (uri) => documents.get(uri),
+    persistentCache: () => persistentCache,
+    store,
     log: {
       info: (message) => logLines.push(message),
       error: (message) => logLines.push(message),
@@ -193,6 +228,13 @@ export function scenario(options: ScenarioOptions = {}) {
     },
     get maxInFlight() {
       return maxInFlight;
+    },
+    /** Set it, then call `twain.settingsChanged()`, the way the adapter reports a settings change. */
+    get persistentCache() {
+      return persistentCache;
+    },
+    set persistentCache(value: boolean) {
+      persistentCache = value;
     },
     get aborted() {
       return aborted;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `markdownTwain.persistentCache` keeps translations on disk across reloads. It is off by default. **markdown-twain: Clear Translation Cache** forgets every translation, in memory and on disk.
 - Blocks that need no translation are no longer sent: Blocks without letters, and, for a Chinese, Japanese or Korean Target language, Blocks already written in it. A document already in the Target language sends no request at all.
 
 ## 0.3.0

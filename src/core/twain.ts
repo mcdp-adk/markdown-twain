@@ -87,6 +87,7 @@ export function createTwain(deps: TwainDeps): Twain {
       return execution.displayMode;
     },
     retry: () => execution.retry(),
+    clearCache: (): boolean => execution.clearCache(),
     get status(): Status {
       return execution.status;
     },

@@ -1,6 +1,7 @@
 // The adapter: the only code that imports `vscode`. It wires VS Code into the
 // core and holds no decisions of its own.
 
+import * as path from "node:path";
 import type { MarkdownIt } from "markdown-it";
 import * as vscode from "vscode";
 import type { ConnectionDeps } from "./core/connection.ts";
@@ -20,6 +21,7 @@ import {
   withTranslationColor,
 } from "./core/translation-color.ts";
 import { createTwain, type DisplayMode, type Failure, type Status } from "./core/twain.ts";
+import { fileStore } from "./file-store.ts";
 
 const FIX_ACTIONS = {
   setUpConnection: ["Set Up LLM Connection", "markdownTwain.setUpConnection"],
@@ -56,6 +58,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
         return undefined;
       }
     },
+    persistentCache: () => vscode.workspace.getConfiguration("markdownTwain").get("persistentCache") === true,
+    store: fileStore(path.join(context.globalStorageUri.fsPath, "cache.json"), log),
     log,
   });
 
@@ -207,6 +211,17 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
     vscode.commands.registerCommand("markdownTwain.clearApiKey", connection.clearApiKey),
     vscode.commands.registerCommand("markdownTwain.testConnection", connection.testConnection),
     vscode.commands.registerCommand("markdownTwain.setTranslationColor", setTranslationColor),
+    vscode.commands.registerCommand("markdownTwain.clearCache", async () => {
+      if (twain.clearCache()) {
+        void vscode.window.showInformationMessage("markdown-twain: Translation cache cleared.");
+        return;
+      }
+      const action = await vscode.window.showWarningMessage(
+        "markdown-twain: The translation cache is cleared in this window, but a copy may still be on disk.",
+        "Show Log",
+      );
+      if (action === "Show Log") log.show();
+    }),
     vscode.commands.registerCommand("markdownTwain.openTargetLanguageSetting", () =>
       vscode.commands.executeCommand("workbench.action.openSettings", "markdownTwain.targetLanguage"),
     ),
