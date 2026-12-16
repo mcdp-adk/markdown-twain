@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - `markdownTwain.persistentCache` keeps the Translation cache on disk across reloads (off by default; turning it on saves the current session's cache and turning it off deletes the file). **markdown-twain: Clear Translation Cache** clears cached translations and Document briefs across windows.
 - Blocks without letters—and, for Chinese, Japanese, or Korean Target languages, Blocks already written in that script—now skip translation requests locally. A document with no Blocks needing translation sends no requests at all, not even for a Document brief.
+
+Thanks to [@he-sirui](https://github.com/he-sirui) for contributing both features in this release!
 
 ## 0.3.0
 
