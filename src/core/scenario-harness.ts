@@ -78,8 +78,12 @@ export interface ScenarioOptions {
 
 export type MemoryStore = TranslationStore & { readonly saved: StoredTranslations | undefined };
 
-/** The cache on disk, kept in memory the way the adapter keeps it in a file. */
-export function memoryStore(saved?: StoredTranslations): MemoryStore {
+/**
+ * The cache on disk, kept in memory the way the adapter keeps it in a file. Windows that share
+ * one store share the disk. `failClear` simulates a cache file that can't be deleted.
+ */
+export function memoryStore(saved?: StoredTranslations, options: { failClear?: boolean } = {}): MemoryStore {
+  let clearedAt = 0;
   return {
     get saved() {
       return saved;
@@ -88,9 +92,13 @@ export function memoryStore(saved?: StoredTranslations): MemoryStore {
     save: (stored) => {
       saved = structuredClone(stored);
     },
-    clear: () => {
+    clear: (at) => {
+      if (at !== undefined) clearedAt = at;
+      if (options.failClear) return false;
       saved = undefined;
+      return true;
     },
+    clearedAt: () => clearedAt,
   };
 }
 

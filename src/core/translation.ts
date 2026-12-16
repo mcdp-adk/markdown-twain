@@ -66,8 +66,13 @@ export interface StoredTranslations {
 export interface TranslationStore {
   load(): StoredTranslations | undefined;
   save(stored: StoredTranslations): void;
-  /** Deletes the cache on disk. */
-  clear(): void;
+  /**
+   * Deletes the cache on disk, with anything a failed save left behind. Given `clearedAt`, it also
+   * records that time for the other windows. False when something couldn't be deleted or recorded.
+   */
+  clear(clearedAt?: number): boolean;
+  /** When a window last ran Clear Translation Cache, or 0. */
+  clearedAt(): number;
 }
 
 /**
@@ -105,8 +110,11 @@ export interface TranslationExecution {
   readonly displayMode: DisplayMode;
   /** Clears the failed set, and refreshes if the mode is translated. */
   retry(): void;
-  /** Forgets every translation and Document brief, in memory and on disk, and refreshes if the mode is translated. */
-  clearCache(): void;
+  /**
+   * Forgets every translation and Document brief, in memory and on disk, and refreshes if the
+   * mode is translated. False when a copy may still be on disk.
+   */
+  clearCache(): boolean;
   readonly status: Status;
   onStatusChange(listener: (status: Status) => void): void;
   onRunEnd(listener: (event: RunEnd) => void): void;
@@ -172,6 +180,10 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   const briefs = new Map<string, TranslationContext>(stored?.briefs);
   /** Brief keys loaded from disk whose document hasn't been rendered in a translated mode yet. */
   const restoredBriefs = new Set(briefs.keys());
+  /** When each cache key and brief key landed in this window; those loaded from disk have no time. */
+  const landedAt = new Map<string, number>();
+  /** The last Clear Translation Cache, in any window, that this window has applied. */
+  let clearedAt = deps.store.clearedAt();
   let saveTimer: unknown;
   /** Cache keys for empty Block answers; they render as source until a retry. */
   const failed = new Set<string>();
@@ -442,6 +454,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     const context = brief ? translationContext(render.settings, connection, brief) : undefined;
     if (context) {
       briefs.set(render.briefKey, context);
+      landedAt.set(render.briefKey, deps.clock.now());
       enqueueBatches(context, misses, render.settings);
     } else {
       failed.add(render.briefKey);
@@ -491,8 +504,10 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       // Models often echo a Block already in the Target language instead of answering with the sentinel.
       if (responsePart === NO_TRANSLATION_SENTINEL || responsePart === miss.input) {
         cache.set(miss.cacheKey, { kind: "noTranslationNeeded" });
+        landedAt.set(miss.cacheKey, deps.clock.now());
       } else if (responsePart) {
         cache.set(miss.cacheKey, { kind: "translation", text: responsePart });
+        landedAt.set(miss.cacheKey, deps.clock.now());
       } else {
         if (responseParts) deps.log.error(`A Block came back empty (${context.url}, model ${context.model})`);
         failed.add(miss.cacheKey);
@@ -539,6 +554,8 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
   function save(): void {
     stopSaveTimer();
     if (!persistent) return;
+    const latestClear = deps.store.clearedAt();
+    if (latestClear > clearedAt) forgetLandedBefore(latestClear);
     // A Block is only found again through its document's brief, so Blocks without one aren't kept.
     const contexts = new Set([...briefs.values()].map((context) => context.key));
     const kept = [...cache].filter(([cacheKey]) => contexts.has(contextKeyOf(cacheKey)));
@@ -553,6 +570,18 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       briefs: [...briefs].filter(([, context]) => byContext.has(context.key)),
       cache: [...byContext],
     });
+  }
+
+  /** Another window cleared the cache: what this window holds from before then must not be written back. */
+  function forgetLandedBefore(time: number): void {
+    clearedAt = time;
+    const before = (key: string) => (landedAt.get(key) ?? 0) < time;
+    for (const key of [...cache.keys()].filter(before)) cache.delete(key);
+    for (const key of [...briefs.keys()].filter(before)) {
+      briefs.delete(key);
+      restoredBriefs.delete(key);
+    }
+    for (const key of [...landedAt.keys()].filter(before)) landedAt.delete(key);
   }
 
   function haltRun(current: Run, classified: Failure): void {
@@ -635,11 +664,15 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       cache.clear();
       briefs.clear();
       restoredBriefs.clear();
+      landedAt.clear();
       clearFailures();
       stopSaveTimer();
-      deps.store.clear();
+      // While the setting is on, other windows may still hold the old Blocks; the time tells them to drop them.
+      clearedAt = deps.clock.now();
+      const cleared = deps.store.clear(persistent ? clearedAt : undefined);
       if (mode !== "originalOnly") deps.refresh();
       updateStatus();
+      return cleared;
     },
     get status() {
       return status;

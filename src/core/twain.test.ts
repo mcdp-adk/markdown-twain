@@ -1015,6 +1015,37 @@ describe("markdownTwain.persistentCache", () => {
     expect(s.refreshes).toBe(refreshes);
   });
 
+  it("keeps a clear from one window when another window still holds the old Blocks", async () => {
+    const store = memoryStore();
+    const a = await windowTranslating(store);
+    // Window B loads the same cache but never renders the first document.
+    const b = scenario({ store, persistentCache: true });
+    await b.setDisplayMode("bilingual");
+
+    expect(a.twain.clearCache()).toBe(true);
+    expect(store.saved).toBeUndefined();
+    b.render("file:///other.md", "Another document.\n");
+    await b.settle();
+    expect(savedBlocks(store)).toEqual(["Another document."]);
+    expect(store.saved?.briefs.map(([briefKey]) => briefKey)).toEqual([
+      expect.stringMatching(/^file:\/\/\/other\.md\n/),
+    ]);
+
+    // B dropped its old copy too, so the first document is translated again there.
+    b.render(DOC, doc);
+    await b.settle();
+    expect(b.sent.map((request) => request.blocks)).toEqual([
+      ["Another document."],
+      ["Title", "First paragraph.", "Second paragraph."],
+    ]);
+  });
+
+  it("reports a clear that left a copy on disk", async () => {
+    const store = memoryStore(undefined, { failClear: true });
+    const s = await windowTranslating(store);
+    expect(s.twain.clearCache()).toBe(false);
+  });
+
   it("forgets every translation, in memory and on disk, on Clear Translation Cache", async () => {
     const store = memoryStore();
     const s = await windowTranslating(store);

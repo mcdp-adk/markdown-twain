@@ -42,7 +42,7 @@ Set `markdownTwain.defaultDisplayMode` in VS Code **User** Settings to `bilingua
 
 ### Keep translations across reloads
 
-Translations are kept in memory, so after **Developer: Reload Window** or a restart, open documents are translated again. Turn on `markdownTwain.persistentCache` in VS Code **User** Settings to keep them on disk, in the extension's global storage. A reloaded document then shows its translations without new requests, and an edited one sends only its changed Blocks. The file holds the source text of up to 50,000 translated Blocks and their Document briefs. Turning the setting off deletes it, and **markdown-twain: Clear Translation Cache** forgets every translation, in memory and on disk.
+Translations are kept in memory, so after **Developer: Reload Window** or a restart, open documents are translated again. Turn on `markdownTwain.persistentCache` in VS Code **User** Settings to keep them on disk, in the extension's global storage. A reloaded document then shows its translations without new requests, and an edited one sends only its changed Blocks. The file holds the source text of up to 50,000 translated Blocks and their Document briefs. Turning the setting off deletes it, and **markdown-twain: Clear Translation Cache** forgets every translation, in memory and on disk, in every window. A clear leaves only a small file holding its time, so that other windows drop the translations they still hold instead of saving them again.
 
 A Document brief from an earlier session is reused while the document is mostly unchanged. When more than half of the document's Blocks have no cached translation, its brief is written again and the whole document is translated anew.
 

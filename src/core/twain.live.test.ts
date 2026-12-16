@@ -82,7 +82,7 @@ it("translates the sample the way the prompt asks", { timeout: 300_000 }, async 
     env: process.env,
     readDocument: async (uri) => (uri === DOC ? sample : undefined),
     persistentCache: () => false,
-    store: { load: () => undefined, save: () => {}, clear: () => {} },
+    store: { load: () => undefined, save: () => {}, clear: () => true, clearedAt: () => 0 },
     log: {
       info: () => {},
       error: (message) => errors.push(message),
