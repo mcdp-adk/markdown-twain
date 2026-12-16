@@ -657,12 +657,13 @@ describe("Blocks already in the Target language", () => {
     ]);
   });
 
-  it("judges visible prose so Markdown formatting, contractions, commas, and angle brackets do not suppress translation", async () => {
+  it("judges visible prose so Markdown formatting, contractions, commas, autolinks, and angle brackets do not suppress translation", async () => {
     const doc = [
       "操作提示：Do **not** delete this file.",
       "操作提示：Do not [delete this file](https://example.com).",
       "提示：Please don't delete it.",
       "提示：Yes, please delete it.",
+      "提示：<https://example.com>Do not delete it.",
       "1 < please translate this sentence > 0",
       "使用 VS Code 打开[设置](https://example.com/settings)。",
       "运行 npm run build 构建项目",
@@ -679,11 +680,12 @@ describe("Blocks already in the Target language", () => {
       "操作提示：Do not [delete this file](https://example.com).",
       "提示：Please don't delete it.",
       "提示：Yes, please delete it.",
+      "提示：<https://example.com>Do not delete it.",
       "1 < please translate this sentence > 0",
     ]);
   });
 
-  it("skips a queued Document brief when the document turns into Target language before dispatch", async () => {
+  it("skips a queued Document brief when the document turns into Target language before dispatch, even mid-quiet-period", async () => {
     const docA = "file:///a.md";
     const docB = "file:///b.md";
     const s = scenario({ settings: { maxConcurrentRequests: 1 }, latencyMs: 5_000 });
@@ -694,9 +696,9 @@ describe("Blocks already in the Target language", () => {
     s.render(docB, "English B.\n");
     await s.advance(QUIET_MS);
 
-    // While A still occupies the sole concurrency slot, B becomes pure Target language.
+    // Edit B to pure Target language just before A finishes, so A releases the slot during B's quiet period.
+    await s.advance(4_000 - 100);
     s.render(docB, "全部改成简体中文。\n");
-    await s.advance(QUIET_MS);
     await s.settle();
 
     expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
@@ -1160,6 +1162,57 @@ describe("markdownTwain.persistentCache", () => {
     const s = await windowTranslating(store, "第一段中文。\n\nNew one.\n\nNew two.\n\nNew three.\n");
     expect(s.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
     expect(s.sent[0].blocks).toEqual(["New one.", "New two.", "New three."]);
+  });
+
+  it("freezes the Document brief's Block fingerprints from the version sent for the brief", async () => {
+    const store = memoryStore();
+    const first = scenario({ store, persistentCache: true, latencyMs: 3_000 });
+    await first.setDisplayMode("bilingual");
+    first.render(DOC, "Draft one.\n\nDraft two.\n\nDraft three.\n");
+    await first.advance(QUIET_MS + 100);
+    // While the brief for the draft is in flight, rewrite the document completely.
+    const rewritten = "Final one.\n\nFinal two.\n\nFinal three.\n";
+    first.render(DOC, rewritten);
+    await first.settle();
+
+    // After reload, the persisted brief was for the draft, so the rewritten document refreshes its brief.
+    const reloaded = await windowTranslating(store, rewritten);
+    expect(reloaded.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(reloaded.sent[0].system).toContain('A brief of "Final one."');
+  });
+
+  it("refreshes a persisted Document brief when most of the document's Blocks were deleted", async () => {
+    const store = memoryStore();
+    await windowTranslating(store, "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n");
+
+    const reloaded = await windowTranslating(store, "Five.\n");
+    expect(reloaded.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
+    expect(reloaded.sent[0].blocks).toEqual(["Five."]);
+  });
+
+  it("discards a cache loaded while another window clears it", async () => {
+    const baseStore = memoryStore();
+    await windowTranslating(baseStore);
+
+    // Simulate another window clearing right after `load()` reads the old cache during startup.
+    const racingStore: MemoryStore = {
+      get saved() {
+        return baseStore.saved;
+      },
+      load() {
+        const loaded = baseStore.load();
+        baseStore.clear(10_000);
+        return loaded;
+      },
+      save: (stored, expectedClearedAt) => baseStore.save(stored, expectedClearedAt),
+      clear: (at) => baseStore.clear(at),
+      clearedAt: () => baseStore.clearedAt(),
+    };
+    const b = scenario({ store: racingStore, persistentCache: true });
+    await b.setDisplayMode("bilingual");
+    expect(b.render(DOC, doc)).not.toContain("译");
+    await b.settle();
+    expect(b.requests.map((request) => request.kind)).toEqual(["brief", "translation"]);
   });
 
   it("saves what is in memory when turned on and deletes the file when turned off, without restarting translation", async () => {

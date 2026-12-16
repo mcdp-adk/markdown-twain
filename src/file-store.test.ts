@@ -56,16 +56,18 @@ it("logs a file it can't read and loads nothing from it", () => {
   expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
 });
 
-it("logs a file with an invalid cache structure and loads nothing from it", () => {
-  fs.writeFileSync(file, JSON.stringify({ version: 1, briefs: [], cache: {} }));
-  expect(fileStore(file, log).load()).toBeUndefined();
-  expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
-
-  errors = [];
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ version: 1, briefs: [["k", { context: "bad", blocks: [] }]], cache: [] }),
-  );
+it.each([
+  ["valid JSON with wrong top-level type", "null"],
+  ["valid JSON array", "[]"],
+  ["missing version", "{}"],
+  ["older schema version", JSON.stringify({ version: 1, briefs: [], cache: [] })],
+  ["malformed cache field", JSON.stringify({ version: 2, briefs: [], cache: {} })],
+  [
+    "malformed brief entry",
+    JSON.stringify({ version: 2, briefs: [["k", { context: "bad", blocks: [] }]], cache: [] }),
+  ],
+])("logs a file with %s and loads nothing from it", (_label, raw) => {
+  fs.writeFileSync(file, raw);
   expect(fileStore(file, log).load()).toBeUndefined();
   expect(errors).toEqual([expect.stringContaining("Couldn't read the translation cache")]);
 });
@@ -78,7 +80,9 @@ it("reports when the cache directory cannot be read during clear, while treating
   const blocker = path.join(directory, "not-a-directory");
   fs.writeFileSync(blocker, "file");
   expect(fileStore(path.join(blocker, "cache.json"), log).clear()).toBe(false);
-  expect(errors.length).toBeGreaterThan(0);
+  expect(errors).toContainEqual(
+    expect.stringContaining(`Couldn't inspect ${blocker} for temporary cache files`),
+  );
 });
 
 it("removes its temporary file when a save fails", () => {
@@ -113,7 +117,7 @@ it("reports a copy it couldn't delete", () => {
   expect(errors).toEqual([expect.stringContaining(`Couldn't delete ${file}`)]);
 });
 
-it("discards a save that was prepared before a clear", () => {
+it("discards a save that was prepared before a clear and ignores a stale file on load", () => {
   const storeA = fileStore(file, log);
   const storeB = fileStore(file, log);
   expect(storeA.clear(1_000)).toBe(true);
@@ -121,4 +125,13 @@ it("discards a save that was prepared before a clear", () => {
   storeB.save(stored, 0);
   expect(storeA.load()).toBeUndefined();
   expect(fs.readdirSync(directory)).toEqual(["cache.json.cleared"]);
+
+  // Even if a pre-clear cache file is already on disk, load() ignores it because its clearedAt is older.
+  fs.writeFileSync(file, JSON.stringify({ version: 2, clearedAt: 0, ...stored }));
+  expect(storeA.load()).toBeUndefined();
+
+  // A post-clear save from A with clearedAt 1_000 loads normally and is not harmed by a stale save from B.
+  storeA.save(stored, 1_000);
+  storeB.save(stored, 0);
+  expect(storeA.load()).toEqual(stored);
 });

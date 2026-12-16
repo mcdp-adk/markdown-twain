@@ -12,6 +12,8 @@ import type {
   TranslationStore,
 } from "./core/translation.ts";
 
+const CACHE_VERSION = 2;
+
 /**
  * `file` holds the cache, replaced whole on each save so a crash mid-write leaves the last good
  * copy. Next to it, `<file>.cleared` holds only the time of the last clear.
@@ -50,7 +52,13 @@ export function fileStore(file: string, log: Log): TranslationStore {
     load() {
       try {
         const data: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (!isRecord(data) || data.version !== 1) return undefined;
+        if (!isRecord(data) || data.version !== CACHE_VERSION) {
+          log.error("Couldn't read the translation cache: unsupported cache version or format");
+          return undefined;
+        }
+        const savedClearedAt =
+          typeof data.clearedAt === "number" && Number.isFinite(data.clearedAt) ? data.clearedAt : 0;
+        if (savedClearedAt < readClearedAt()) return undefined;
         const parsed = parseStoredTranslations(data);
         if (!parsed) {
           log.error("Couldn't read the translation cache: invalid cache format");
@@ -68,15 +76,27 @@ export function fileStore(file: string, log: Log): TranslationStore {
     save(stored, expectedClearedAt) {
       if (isStale(expectedClearedAt)) return;
       const temporary = `${file}.${process.pid}.tmp`;
+      const payload = JSON.stringify({
+        version: CACHE_VERSION,
+        clearedAt: expectedClearedAt ?? 0,
+        ...stored,
+      });
       try {
         fs.mkdirSync(directory, { recursive: true });
-        fs.writeFileSync(temporary, JSON.stringify({ version: 1, ...stored }));
+        fs.writeFileSync(temporary, payload);
         if (isStale(expectedClearedAt)) {
           fs.rmSync(temporary, { force: true });
           return;
         }
         fs.renameSync(temporary, file);
-        if (isStale(expectedClearedAt)) fs.rmSync(file, { force: true });
+        // Only remove `file` if it still holds our stale payload, never another window's newer save.
+        if (isStale(expectedClearedAt)) {
+          try {
+            if (fs.readFileSync(file, "utf8") === payload) fs.rmSync(file, { force: true });
+          } catch {
+            // Already removed by clear or replaced by another window.
+          }
+        }
       } catch (error) {
         log.error(`Couldn't save the translation cache: ${(error as Error).message}`);
         try {
